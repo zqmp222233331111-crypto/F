@@ -49,6 +49,7 @@ data class LiveCallUiState(
     val speakerAmplitude: Float = 0f,
     val currentOutfit: AyeshaOutfit = AyeshaOutfit.WHITE_FLORAL,
     val currentEmotion: AyeshaEmotion = AyeshaEmotion.WARM,
+    val isRomanticMode: Boolean = false,
     val modeTitleBn: String = "সহকারী",
     val characterName: String = "আয়শা",
     val errorMessageBn: String? = null
@@ -160,6 +161,7 @@ class LiveSessionManager(
                 isScreenSharing = false,
                 currentOutfit = initialOutfit,
                 currentEmotion = AyeshaEmotion.WARM,
+                isRomanticMode = mode == AyeshaMode.GIRLFRIEND || mode == AyeshaMode.WIFE || mode == AyeshaMode.CUSTOM,
                 modeTitleBn = mode.titleBn,
                 characterName = displayName,
                 errorMessageBn = null

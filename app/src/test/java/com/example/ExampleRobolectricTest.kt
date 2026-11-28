@@ -84,7 +84,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `audio call screen shows living character and overlaid orb`() {
+    fun `audio call screen shows living character and overlaid orb cleanly without manual outfit button`() {
         composeTestRule.setContent {
             AyeshaTheme {
                 AudioCallScreen(
@@ -92,7 +92,8 @@ class ExampleRobolectricTest {
                         isInCall = true,
                         callType = CallType.AUDIO,
                         status = LiveCallStatus.LISTENING,
-                        currentOutfit = AyeshaOutfit.WHITE_FLORAL
+                        currentOutfit = AyeshaOutfit.PINK_SAREE,
+                        isRomanticMode = true
                     ),
                     phoneControlState = PhoneControlUiState(),
                     onToggleMute = {},

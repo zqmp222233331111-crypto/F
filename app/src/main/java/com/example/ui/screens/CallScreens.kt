@@ -126,6 +126,7 @@ fun AudioCallScreen(
             emotion = callState.currentEmotion,
             speakerAmplitude = callState.speakerAmplitude,
             isSpeaking = callState.status == LiveCallStatus.SPEAKING,
+            isRomanticMode = callState.isRomanticMode,
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("audio_call_character")
@@ -387,6 +388,7 @@ fun VideoCallScreen(
                 emotion = callState.currentEmotion,
                 speakerAmplitude = callState.speakerAmplitude,
                 isSpeaking = callState.status == LiveCallStatus.SPEAKING,
+                isRomanticMode = callState.isRomanticMode,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("video_expanded_character")
@@ -468,6 +470,7 @@ fun VideoCallScreen(
                         emotion = callState.currentEmotion,
                         speakerAmplitude = callState.speakerAmplitude,
                         isSpeaking = callState.status == LiveCallStatus.SPEAKING,
+                        isRomanticMode = callState.isRomanticMode,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

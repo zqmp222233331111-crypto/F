@@ -131,16 +131,27 @@ class AyeshaCoreTests {
 
     @Test
     fun `character outfit, emotion mapping, and girlfriend-wife immersion rules work cleanly`() {
+        assertEquals(11, AyeshaOutfit.entries.size)
         assertEquals(AyeshaOutfit.RED_ROSE, AyeshaOutfit.fromIdOrCycle("লাল ড্রেস পরো", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.RED_BINDI_SAREE, AyeshaOutfit.fromIdOrCycle("লাল শাড়ি পরো", AyeshaOutfit.YELLOW))
         assertEquals(AyeshaOutfit.BLACK_HEART, AyeshaOutfit.fromIdOrCycle("black heart", AyeshaOutfit.YELLOW))
-        assertEquals(AyeshaOutfit.WHITE_FLORAL, AyeshaOutfit.fromIdOrCycle("next", AyeshaOutfit.RED_ROSE))
+        assertEquals(AyeshaOutfit.WHITE_FLORAL, AyeshaOutfit.fromIdOrCycle("next", AyeshaOutfit.BLACK_WHITE_FLORAL))
+        assertEquals(AyeshaOutfit.MAROON_TOP, AyeshaOutfit.fromIdOrCycle("মেরুন টপ পরো", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.PINK_SAREE, AyeshaOutfit.fromIdOrCycle("গোলাপি শাড়ি পরো", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.BLUE_SAREE, AyeshaOutfit.fromIdOrCycle("নীল শাড়ি পরো", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.BLUE_SAREE_CHEEK, AyeshaOutfit.fromIdOrCycle("নীল শাড়ি গালে হাত", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.BLACK_RED_DUPATTA, AyeshaOutfit.fromIdOrCycle("কালো-লাল ওড়না", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.RED_BINDI_SAREE, AyeshaOutfit.fromIdOrCycle("লাল টিপ শাড়ি", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.BLACK_WHITE_FLORAL, AyeshaOutfit.fromIdOrCycle("কালো-সাদা ফুল ড্রেস", AyeshaOutfit.YELLOW))
+
         assertEquals(AyeshaEmotion.POUTING, AyeshaEmotion.fromId("অভিমান"))
         assertEquals(AyeshaEmotion.TEARY, AyeshaEmotion.fromId("teary"))
         assertEquals(AyeshaEmotion.HAPPY, AyeshaEmotion.fromId("happy"))
         assertEquals(AyeshaEmotion.SHY_AFFECTION, AyeshaEmotion.fromId("লাজুক"))
 
-        // Verify portrait landmarks follow strict top-to-bottom facial & upper-body anatomy
+        // Verify portrait landmarks follow strict top-to-bottom facial & upper-body anatomy for all 11 outfits
         AyeshaOutfit.entries.forEach { outfit ->
+            assertTrue("${outfit.id} drawable valid", outfit.drawableRes != 0)
             assertTrue("${outfit.id} eyes order", outfit.leftEyeX < outfit.mouthCenterX && outfit.mouthCenterX < outfit.rightEyeX)
             assertTrue("${outfit.id} vertical anatomy", outfit.eyeCenterY < outfit.mouthCenterY && outfit.mouthCenterY < outfit.chinY && outfit.chinY < outfit.neckY && outfit.neckY < outfit.shoulderY)
             assertTrue("${outfit.id} mouth width", outfit.mouthHalfW in 0.03f..0.10f)
@@ -154,8 +165,8 @@ class AyeshaCoreTests {
             effectiveVoice = VoiceCatalog.findByName("Sulafat")
         )
         assertTrue(gfInstruction.contains("NEVER claim to be an AI"))
-        assertTrue(gfInstruction.contains("SAME-ROOM PHYSICAL PRESENCE"))
-        assertTrue(gfInstruction.contains("CAPTIVATING ROMANTIC ALLURE"))
+        assertTrue(gfInstruction.contains("11 OUTFITS"))
+        assertTrue(gfInstruction.contains("ZERO EVASION"))
         assertTrue(gfInstruction.contains("GENUINE HEARTFELT CRYING"))
         assertTrue(gfInstruction.contains("change_ayesha_outfit"))
         assertTrue(gfInstruction.contains("set_ayesha_emotion"))

@@ -36,24 +36,27 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import com.example.persona.ArmPoseStyle
 import com.example.persona.AyeshaEmotion
 import com.example.persona.AyeshaOutfit
 import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
-private const val MESH_COLS = 28
-private const val MESH_ROWS = 48
+private const val MESH_COLS = 30
+private const val MESH_ROWS = 52
 private const val MESH_VERTEX_COUNT = (MESH_COLS + 1) * (MESH_ROWS + 1)
 
 /**
- * Renders Ayesha's portrait outfit with natural, locked-frame 60fps 2.5D mesh articulation:
- * - Outer rectangular frame & borders stay 100% stationary (zero cardboard/frame wobble)
- * - Independent neck-pivoted head tilts, nods, shoulder breathing & gentle upper-body life via drawBitmapMesh
- * - Real lip & jaw mesh deformation synced directly to speakerAmplitude on her actual lips
- * - Pixel-exact eye blinks, warm cheek blush, eye catchlights, and teary shimmer/teardrop
+ * Renders Ayesha's portrait outfit with locked outer frame and vivid, multi-zone 2.5D articulation:
+ * - Outer borders stay 100% locked (zero frame wobble)
+ * - Neck-pivoted expressive head tilts, nods, hair flow & affectionate lean-in (extra deep in romantic modes)
+ * - Prominent breathing chest/shoulders & natural upper-body weight sway
+ * - Pose-tailored independent elbow, forearm, wrist & clasped-hand animations per outfit
+ * - Real-time lip/jaw mesh deformation synced directly to speakerAmplitude on her actual lips
  */
 @Composable
 fun AyeshaLivingCharacter(
@@ -61,7 +64,8 @@ fun AyeshaLivingCharacter(
     emotion: AyeshaEmotion,
     speakerAmplitude: Float,
     isSpeaking: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isRomanticMode: Boolean = false
 ) {
     val infinite = rememberInfiniteTransition(label = "ayesha_living_char")
 
@@ -70,9 +74,10 @@ fun AyeshaLivingCharacter(
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = when (emotion) {
-                    AyeshaEmotion.HAPPY -> 2100
-                    AyeshaEmotion.TEARY -> 3100
+                durationMillis = when {
+                    emotion == AyeshaEmotion.HAPPY -> 2000
+                    emotion == AyeshaEmotion.TEARY -> 2400
+                    isRomanticMode -> 2350
                     else -> 2650
                 },
                 easing = FastOutSlowInEasing
@@ -87,10 +92,11 @@ fun AyeshaLivingCharacter(
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = when (emotion) {
-                    AyeshaEmotion.HAPPY -> 3300
-                    AyeshaEmotion.POUTING -> 4900
-                    else -> 4200
+                durationMillis = when {
+                    emotion == AyeshaEmotion.HAPPY -> 2900
+                    emotion == AyeshaEmotion.POUTING -> 4200
+                    isRomanticMode -> 3200
+                    else -> 3700
                 },
                 easing = FastOutSlowInEasing
             ),
@@ -103,10 +109,20 @@ fun AyeshaLivingCharacter(
         initialValue = 0f,
         targetValue = (PI * 2.0).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5600, easing = LinearEasing),
+            animation = tween(durationMillis = 4400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "char_gesture"
+    )
+
+    val armCycle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (PI * 2.0).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "char_arm_cycle"
     )
 
     val syllableWave by infinite.animateFloat(
@@ -129,12 +145,11 @@ fun AyeshaLivingCharacter(
         label = "char_tear"
     )
 
-    // Natural periodic single + occasional double blink
     var blinkAmount by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var cycle = 0
         while (true) {
-            delay(if (cycle % 3 == 0) 2500L else 3600L)
+            delay(if (cycle % 3 == 0) 2450L else 3500L)
             blinkAmount = 0.65f
             delay(40L)
             blinkAmount = 1.0f
@@ -158,13 +173,24 @@ fun AyeshaLivingCharacter(
         label = "char_lip_amp"
     )
 
+    val leanIntensity by animateFloatAsState(
+        targetValue = when {
+            isRomanticMode && (emotion == AyeshaEmotion.SHY_AFFECTION || emotion == AyeshaEmotion.WARM) -> 1f
+            isRomanticMode && isSpeaking -> 0.85f
+            emotion == AyeshaEmotion.SHY_AFFECTION -> 0.75f
+            else -> 0.25f
+        },
+        animationSpec = tween(durationMillis = 520),
+        label = "char_lean"
+    )
+
     val emotionTint = remember(emotion) {
         when (emotion) {
             AyeshaEmotion.HAPPY -> Color(0x14FF9EEB)
             AyeshaEmotion.POUTING -> Color(0x18392059)
             AyeshaEmotion.TEARY -> Color(0x201A3163)
-            AyeshaEmotion.SHY_AFFECTION -> Color(0x20FF73A8)
-            AyeshaEmotion.WARM -> Color(0x0CFF9EC9)
+            AyeshaEmotion.SHY_AFFECTION -> Color(0x22FF6B9F)
+            AyeshaEmotion.WARM -> Color(0x0EFF9EC9)
         }
     }
 
@@ -186,13 +212,15 @@ fun AyeshaLivingCharacter(
                 }.getOrNull()
             }
 
-            // Reused vertex arrays across frames for zero GC churn
             val meshVerts = remember(targetOutfit) { FloatArray(MESH_VERTEX_COUNT * 2) }
-            val meshPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG) }
+            val meshPaint = remember {
+                android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG
+                )
+            }
 
             Box(modifier = Modifier.fillMaxSize()) {
                 if (bitmap == null) {
-                    // Fallback painter if resource decode fails in constrained test environment
                     Image(
                         painter = painterResource(id = targetOutfit.drawableRes),
                         contentDescription = "আয়শা (${targetOutfit.labelBn})",
@@ -206,7 +234,6 @@ fun AyeshaLivingCharacter(
                     val srcW = (bitmap?.width ?: 540).toFloat()
                     val srcH = (bitmap?.height ?: 960).toFloat()
 
-                    // ContentScale.Crop + Alignment.TopCenter coordinate mapping (edges stay 100% locked!)
                     val scale = maxOf(size.width / srcW, size.height / srcH)
                     val scaledW = srcW * scale
                     val scaledH = srcH * scale
@@ -215,33 +242,49 @@ fun AyeshaLivingCharacter(
 
                     val activeAmp = smoothAmp
                     val syllableMod = 0.70f + 0.30f * ((sin(syllableWave.toDouble()).toFloat() + 1f) * 0.5f)
-                    val secondarySyllable = 0.88f + 0.12f * cos(syllableWave * 1.65)
-                        .toFloat()
+                    val secondarySyllable = 0.88f + 0.12f * cos(syllableWave * 1.65).toFloat()
                     val openFactor = (activeAmp * 1.48f * syllableMod * secondarySyllable).coerceIn(0f, 1f)
 
-                    // Emotion & conversational posture angles (applied internally around neck, NEVER to frame!)
+                    // Expressive head angles + romantic charm
+                    val romBoost = if (isRomanticMode) 1.32f else 1.0f
                     val emotionTiltDeg = when (emotion) {
-                        AyeshaEmotion.POUTING -> -2.2f
-                        AyeshaEmotion.SHY_AFFECTION -> 2.4f
-                        AyeshaEmotion.TEARY -> -1.5f
-                        AyeshaEmotion.HAPPY -> 0.8f
-                        AyeshaEmotion.WARM -> 0.3f
+                        AyeshaEmotion.POUTING -> -3.1f
+                        AyeshaEmotion.SHY_AFFECTION -> 3.6f * romBoost
+                        AyeshaEmotion.TEARY -> -2.6f
+                        AyeshaEmotion.HAPPY -> 1.6f
+                        AyeshaEmotion.WARM -> 0.8f * romBoost
                     }
                     val headTiltDeg = emotionTiltDeg +
-                        swayPhase * (if (activeAmp > 0.08f) 2.1f else 1.25f) +
-                        sin(gesturePhase.toDouble()).toFloat() * 0.55f
+                        swayPhase * ((if (activeAmp > 0.08f) 2.8f else 1.65f) * romBoost) +
+                        sin(gesturePhase.toDouble()).toFloat() * 0.9f
                     val headTiltRad = (headTiltDeg * PI / 180.0).toFloat()
                     val cosHead = cos(headTiltRad.toDouble()).toFloat()
                     val sinHead = sin(headTiltRad.toDouble()).toFloat()
 
-                    val headNodNorm = ((breathPhase - 0.5f) * -0.0045f) -
-                        (activeAmp * 0.0060f) +
-                        (if (emotion == AyeshaEmotion.TEARY) 0.004f else 0f)
-                    val headSwayNormX = swayPhase * 0.0065f +
-                        sin((gesturePhase * 0.5f).toDouble()).toFloat() * 0.002f
-                    val breathLiftNorm = (breathPhase - 0.5f) * -0.0075f
-                    val bodySwayNormX = sin((gesturePhase + 0.65f).toDouble()).toFloat() * 0.0075f +
-                        activeAmp * sin(syllableWave * 0.5) .toFloat() * 0.0025f
+                    val crySobPulse = if (emotion == AyeshaEmotion.TEARY) {
+                        sin((armCycle * 2.2f).toDouble()).toFloat() * 0.0055f
+                    } else 0f
+
+                    val headNodNorm = ((breathPhase - 0.5f) * -0.0085f) -
+                        (activeAmp * 0.0095f) +
+                        (if (emotion == AyeshaEmotion.TEARY) 0.007f + crySobPulse else 0f)
+                    val headSwayNormX = swayPhase * (0.012f * romBoost) +
+                        sin((gesturePhase * 0.5f).toDouble()).toFloat() * 0.004f
+
+                    // Much stronger, clearly visible breathing & upper-body life
+                    val breathLiftNorm = (breathPhase - 0.5f) * -0.014f + crySobPulse
+                    val bodySwayNormX = swayPhase * (0.017f * romBoost) +
+                        sin(gesturePhase.toDouble()).toFloat() * 0.011f
+                    val speakBounceY = -activeAmp * 0.0075f
+
+                    // Romantic local zoom around upper torso & face (outer borders stay 0 displacement!)
+                    val localLeanScale = 1f + leanIntensity * (0.032f + breathPhase * 0.008f + activeAmp * 0.006f)
+
+                    // Arm & hand conversational motion drivers (clearly visible on phone!)
+                    val speakEnergy = 0.60f + activeAmp * 1.15f + (if (isRomanticMode) 0.22f else 0f)
+                    val armSin = sin(armCycle.toDouble()).toFloat()
+                    val armCos = cos(armCycle.toDouble()).toFloat()
+                    val armPulse = sin((armCycle * 1.5f + 0.8f).toDouble()).toFloat()
 
                     val neckPivotX = targetOutfit.mouthCenterX
                     val neckPivotY = targetOutfit.neckY
@@ -250,22 +293,35 @@ fun AyeshaLivingCharacter(
                     val mHalfW = targetOutfit.mouthHalfW
                     val chinY = targetOutfit.chinY
                     val shoulderY = targetOutfit.shoulderY
+                    val armStyle = targetOutfit.armPoseStyle
+                    val rArmX = targetOutfit.rightArmAnchorX
+                    val rArmY = targetOutfit.rightArmAnchorY
+                    val lArmX = targetOutfit.leftArmAnchorX
+                    val lArmY = targetOutfit.leftArmAnchorY
 
-                    /**
-                     * Computes deformed normalized source coordinates (u', v') from rest coordinate (u, v).
-                     * Borders (u in {0,1} or v in {0,1}) smoothly damp to zero displacement so frame edges never tear or move.
-                     */
                     fun deformNormalized(u: Float, v: Float, applyLipAndBlink: Boolean): Offset {
-                        val edgeU = smoothStep(0f, 0.09f, u) * smoothStep(1f, 0.91f, u)
-                        val edgeV = smoothStep(0f, 0.06f, v) * smoothStep(1f, 0.94f, v)
+                        val edgeU = smoothStep(0f, 0.055f, u) * smoothStep(1f, 0.945f, u)
+                        val edgeV = smoothStep(0f, 0.040f, v) * smoothStep(1f, 0.960f, v)
                         val edgeLock = edgeU * edgeV
                         if (edgeLock <= 0.0001f) return Offset(u, v)
 
                         var du = 0f
                         var dv = 0f
 
-                        // A. Independent Neck-Pivoted Head Articulation (head & hair above neckY)
-                        val headWeight = smoothStep(shoulderY + 0.03f, chinY + 0.02f, v)
+                        // Intimate lean-in around face/chest center
+                        val leanRegion = smoothStep(0.95f, 0.25f, v)
+                        du += (u - mX) * (localLeanScale - 1f) * leanRegion
+                        dv += (v - neckPivotY) * (localLeanScale - 1f) * leanRegion
+
+                        // A. Head & Hair Neck-Pivot Articulation
+                        var headWeight = smoothStep(shoulderY + 0.045f, chinY + 0.005f, v)
+                        // Lock cheek-resting hand tightly to chin/cheek movement so it never detaches
+                        if (armStyle == ArmPoseStyle.CHEEK_REST_LOCKED) {
+                            val dxHand = (u - 0.42f) / 0.14f
+                            val dyHand = (v - 0.38f) / 0.14f
+                            val cheekPalmMask = exp(-(dxHand * dxHand + dyHand * dyHand).toDouble()).toFloat()
+                            headWeight = maxOf(headWeight, cheekPalmMask * 0.92f)
+                        }
                         if (headWeight > 0.0001f) {
                             val rx = u - neckPivotX
                             val ry = v - neckPivotY
@@ -275,42 +331,141 @@ fun AyeshaLivingCharacter(
                             dv += (rotY + headNodNorm) * headWeight
                         }
 
-                        // B. Chest Ribcage Breathing & Upper-Body Life (anchored cleanly inside frame)
-                        val chestWeight = smoothStep(chinY, shoulderY + 0.04f, v) *
-                            smoothStep(0.92f, shoulderY + 0.14f, v)
+                        // Soft long hair side sway around shoulders/waist
+                        val hairOuterBand = smoothStep(0.14f, 0.28f, abs(u - mX)) *
+                            smoothStep(0.14f, 0.28f, v) *
+                            smoothStep(0.84f, 0.48f, v)
+                        if (hairOuterBand > 0.01f) {
+                            du += (sin((gesturePhase - v * 4.5f).toDouble()).toFloat() * 0.012f) * hairOuterBand
+                        }
+
+                        // B. Clear Ribcage Breathing & Upper-Body Weight Sway
+                        val chestWeight = smoothStep(chinY - 0.01f, shoulderY + 0.03f, v) *
+                            smoothStep(0.95f, shoulderY + 0.12f, v)
                         if (chestWeight > 0.0001f) {
-                            val ribScale = 1f + (breathPhase - 0.5f) * 0.022f
-                            du += (u - 0.5f) * (ribScale - 1f) * chestWeight
-                            dv += breathLiftNorm * chestWeight
+                            val ribExpand = 1f + (breathPhase - 0.5f) * (0.038f + activeAmp * 0.012f)
+                            du += (u - 0.5f) * (ribExpand - 1f) * chestWeight
+                            dv += (breathLiftNorm + speakBounceY) * chestWeight
                         }
 
-                        val torsoLifeWeight = smoothStep(neckPivotY, shoulderY + 0.10f, v) *
-                            smoothStep(0.96f, 0.68f, v)
-                        if (torsoLifeWeight > 0.0001f) {
-                            val armBand = 0.65f + 0.35f * smoothStep(0.18f, 0.40f, kotlin.math.abs(u - 0.5f))
-                            du += bodySwayNormX * torsoLifeWeight * armBand
-                            dv += (breathLiftNorm * 0.65f - activeAmp * 0.002f) * torsoLifeWeight
+                        val torsoWeight = smoothStep(neckPivotY, shoulderY + 0.07f, v) *
+                            smoothStep(0.99f, 0.72f, v)
+                        if (torsoWeight > 0.0001f) {
+                            // Torso sways gently and shoulders bounce softly while talking
+                            du += bodySwayNormX * torsoWeight
+                            dv += (breathLiftNorm * 0.7f + speakBounceY * 0.8f) * torsoWeight
                         }
 
-                        // C. Direct Facial Mesh Lip-Sync & Natural Expression (zero pasted oval!)
+                        // C. Visible Pose-Tailored Independent Arm, Elbow & Hand Articulation
+                        if (v > neckPivotY) {
+                            when (armStyle) {
+                                ArmPoseStyle.SIDE_ARMS -> {
+                                    // Viewer's left arm swings outward/inward & lifts gracefully
+                                    val dxR = (u - rArmX) / 0.14f
+                                    val dyR = (v - rArmY) / 0.22f
+                                    val wR = exp(-(dxR * dxR + dyR * dyR).toDouble()).toFloat()
+                                    if (wR > 0.01f) {
+                                        val lowerBlendR = smoothStep(shoulderY, 0.90f, v)
+                                        du += (armSin * 0.034f - activeAmp * 0.012f) * speakEnergy * wR * lowerBlendR
+                                        dv += (armCos * 0.022f - activeAmp * 0.014f) * speakEnergy * wR * lowerBlendR
+                                    }
+
+                                    // Viewer's right arm swings with gentle opposite conversational rhythm
+                                    val dxL = (u - lArmX) / 0.14f
+                                    val dyL = (v - lArmY) / 0.22f
+                                    val wL = exp(-(dxL * dxL + dyL * dyL).toDouble()).toFloat()
+                                    if (wL > 0.01f) {
+                                        val lowerBlendL = smoothStep(shoulderY, 0.90f, v)
+                                        du += (-armSin * 0.032f + armPulse * 0.012f) * speakEnergy * wL * lowerBlendL
+                                        dv += (-armCos * 0.020f - activeAmp * 0.012f) * speakEnergy * wL * lowerBlendL
+                                    }
+                                }
+
+                                ArmPoseStyle.RIGHT_HAIR_LEFT_WAIST -> {
+                                    // Raised right arm/elbow caressing near hair/shoulder
+                                    val dxUp = (u - rArmX) / 0.16f
+                                    val dyUp = (v - rArmY) / 0.18f
+                                    val wUp = exp(-(dxUp * dxUp + dyUp * dyUp).toDouble()).toFloat()
+                                    if (wUp > 0.01f) {
+                                        du += (armSin * 0.028f + bodySwayNormX * 0.4f) * speakEnergy * wUp
+                                        dv += (armCos * 0.024f - activeAmp * 0.016f) * speakEnergy * wUp
+                                    }
+
+                                    // Lower waist/lap forearm & smartwatch hand gestures rhythmically
+                                    val dxLow = (u - lArmX) / 0.24f
+                                    val dyLow = (v - lArmY) / 0.14f
+                                    val wLow = exp(-(dxLow * dxLow + dyLow * dyLow).toDouble()).toFloat()
+                                    if (wLow > 0.01f) {
+                                        du += (-armPulse * 0.026f + armSin * 0.014f) * speakEnergy * wLow
+                                        dv += (-armSin * 0.020f - activeAmp * 0.018f) * speakEnergy * wLow
+                                    }
+                                }
+
+                                ArmPoseStyle.CHEEK_REST_LOCKED -> {
+                                    // Elbow below cheek softly rocks while cheek palm stays locked to face
+                                    val dxElbow = (u - rArmX) / 0.15f
+                                    val dyElbow = (v - rArmY) / 0.15f
+                                    val wElbow = exp(-(dxElbow * dxElbow + dyElbow * dyElbow).toDouble()).toFloat()
+                                    if (wElbow > 0.01f) {
+                                        du += armSin * 0.018f * speakEnergy * wElbow
+                                        dv += armCos * 0.012f * speakEnergy * wElbow
+                                    }
+
+                                    // Lap hand sways gracefully
+                                    val dxLap = (u - lArmX) / 0.24f
+                                    val dyLap = (v - lArmY) / 0.14f
+                                    val wLap = exp(-(dxLap * dxLap + dyLap * dyLap).toDouble()).toFloat()
+                                    if (wLap > 0.01f) {
+                                        du += (-armPulse * 0.024f) * speakEnergy * wLap
+                                        dv += (armSin * 0.018f - activeAmp * 0.014f) * speakEnergy * wLap
+                                    }
+                                }
+
+                                ArmPoseStyle.CLASPED_FRONT, ArmPoseStyle.CROSSED_ARMS -> {
+                                    // Both shoulders/elbows breathe & flare slightly during speech
+                                    val dxE1 = (u - rArmX) / 0.15f
+                                    val dyE1 = (v - rArmY) / 0.18f
+                                    val wE1 = exp(-(dxE1 * dxE1 + dyE1 * dyE1).toDouble()).toFloat()
+                                    if (wE1 > 0.01f) {
+                                        du += (armSin * 0.024f) * speakEnergy * wE1
+                                        dv += (armCos * 0.018f - activeAmp * 0.012f) * speakEnergy * wE1
+                                    }
+
+                                    val dxE2 = (u - 0.78f) / 0.15f
+                                    val dyE2 = (v - rArmY) / 0.18f
+                                    val wE2 = exp(-(dxE2 * dxE2 + dyE2 * dyE2).toDouble()).toFloat()
+                                    if (wE2 > 0.01f) {
+                                        du += (-armSin * 0.024f) * speakEnergy * wE2
+                                        dv += (armCos * 0.018f - activeAmp * 0.012f) * speakEnergy * wE2
+                                    }
+
+                                    // Cohesive clasped/crossed hand group lifts & sways together
+                                    val dxHands = (u - lArmX) / 0.25f
+                                    val dyHands = (v - lArmY) / 0.14f
+                                    val wHands = exp(-(dxHands * dxHands + dyHands * dyHands).toDouble()).toFloat()
+                                    if (wHands > 0.01f) {
+                                        du += (armPulse * 0.024f) * speakEnergy * wHands
+                                        dv += (-armSin * 0.020f - activeAmp * 0.018f) * speakEnergy * wHands
+                                    }
+                                }
+                            }
+                        }
+
+                        // D. Facial Lip-Sync, Emotion Smile/Pout & Upper-Eyelid Blink
                         if (applyLipAndBlink) {
-                            // 1) Lower lip & jaw drop synchronized with spoken voice
                             if (openFactor > 0.008f) {
                                 val dxMouth = (u - mX) / (mHalfW * 1.45f)
                                 val horizGauss = exp(-(dxMouth * dxMouth).toDouble()).toFloat()
 
-                                // Lower lip & chin smoothly pulled downward
                                 val lowerDelta = v - (mY - 0.004f)
                                 if (lowerDelta > -0.006f && v < chinY + 0.07f) {
                                     val vertEnv = smoothStep(-0.006f, 0.012f, lowerDelta) *
                                         smoothStep(chinY + 0.07f, mY + 0.020f, v)
-                                    val jawDropNorm = 0.0165f * openFactor // up to ~16 src px on max vowels
+                                    val jawDropNorm = 0.0165f * openFactor
                                     dv += jawDropNorm * horizGauss * vertEnv
-                                    // Subtle natural mouth rounding / slight inward cheek draw on "O"/"U" syllables
                                     du -= (u - mX) * 0.045f * openFactor * horizGauss * vertEnv
                                 }
 
-                                // Upper lip lifts subtly & corners widen slightly
                                 val upperDelta = (mY + 0.002f) - v
                                 if (upperDelta > 0f && upperDelta < 0.028f) {
                                     val upperEnv = smoothStep(0f, 0.008f, upperDelta) *
@@ -319,25 +474,23 @@ fun AyeshaLivingCharacter(
                                 }
                             }
 
-                            // 2) Subtle smile lift / emotional mouth-corner curve
-                            val cornerSide = kotlin.math.abs(u - mX)
+                            val cornerSide = abs(u - mX)
                             if (cornerSide in (mHalfW * 0.45f)..(mHalfW * 1.65f) &&
-                                kotlin.math.abs(v - mY) < 0.026f
+                                abs(v - mY) < 0.026f
                             ) {
                                 val cornerMask = smoothStep(mHalfW * 0.45f, mHalfW * 0.95f, cornerSide) *
                                     smoothStep(mHalfW * 1.65f, mHalfW * 1.0f, cornerSide) *
-                                    smoothStep(0.026f, 0.006f, kotlin.math.abs(v - mY))
+                                    smoothStep(0.026f, 0.006f, abs(v - mY))
                                 val smileShift = when (emotion) {
-                                    AyeshaEmotion.HAPPY -> -0.0036f
-                                    AyeshaEmotion.SHY_AFFECTION -> -0.0026f
-                                    AyeshaEmotion.WARM -> -0.0014f
-                                    AyeshaEmotion.POUTING -> 0.0022f
-                                    AyeshaEmotion.TEARY -> 0.0030f
+                                    AyeshaEmotion.HAPPY -> -0.0040f
+                                    AyeshaEmotion.SHY_AFFECTION -> -0.0030f
+                                    AyeshaEmotion.WARM -> -0.0016f
+                                    AyeshaEmotion.POUTING -> 0.0024f
+                                    AyeshaEmotion.TEARY -> 0.0034f
                                 }
                                 dv += smileShift * cornerMask
                             }
 
-                            // 3) Subtle upper-eyelid pull on blink so lashes actually dip naturally
                             if (blinkAmount > 0.05f) {
                                 fun applyEyeLidDip(ex: Float, ey: Float) {
                                     val dxE = (u - ex) / 0.044f
@@ -361,7 +514,6 @@ fun AyeshaLivingCharacter(
                     fun toCanvasOffset(norm: Offset): Offset =
                         Offset(offsetX + norm.x * scaledW, offsetY + norm.y * scaledH)
 
-                    // Draw articulated 2D portrait mesh
                     if (bitmap != null) {
                         var idx = 0
                         for (row in 0..MESH_ROWS) {
@@ -387,25 +539,40 @@ fun AyeshaLivingCharacter(
                         }
                     }
 
-                    // Soft atmosphere color veil
                     if (emotionTint != Color.Transparent) {
                         drawRect(color = emotionTint)
                     }
 
-                    // Facial anchor points tracked through the EXACT SAME head transform so overlays never drift!
                     val leftEyePos = toCanvasOffset(deformNormalized(targetOutfit.leftEyeX, targetOutfit.leftEyeY, applyLipAndBlink = false))
                     val rightEyePos = toCanvasOffset(deformNormalized(targetOutfit.rightEyeX, targetOutfit.rightEyeY, applyLipAndBlink = false))
                     val mouthPos = toCanvasOffset(deformNormalized(mX, mY, applyLipAndBlink = false))
                     val eyeSpan = (rightEyePos.x - leftEyePos.x).coerceAtLeast(size.width * 0.08f)
 
-                    // 1. Subtle recessed dark inner-mouth cavity strictly tucked between parted real lips (NO cartoon mouth!)
+                    // Subtle rose-warm captivating aura behind her face during romantic / warm closeness
+                    if (isRomanticMode && emotion != AyeshaEmotion.TEARY) {
+                        val faceHaloCenter = Offset((leftEyePos.x + rightEyePos.x) * 0.5f, mouthPos.y + eyeSpan * 0.35f)
+                        val haloAlpha = when (emotion) {
+                            AyeshaEmotion.SHY_AFFECTION -> 0.14f
+                            AyeshaEmotion.WARM -> 0.09f
+                            AyeshaEmotion.HAPPY -> 0.11f
+                            else -> 0.06f
+                        }
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0xFFFF6CA8).copy(alpha = haloAlpha), Color.Transparent),
+                                center = faceHaloCenter,
+                                radius = eyeSpan * 2.4f
+                            ),
+                            radius = eyeSpan * 2.4f,
+                            center = faceHaloCenter
+                        )
+                    }
+
+                    // Recessed dark inner-mouth cavity strictly tucked inside parted real lips
                     if (openFactor > 0.08f) {
                         val cavityW = (mHalfW * scaledW) * (0.98f + openFactor * 0.16f)
                         val cavityH = eyeSpan * (0.025f + openFactor * 0.095f)
-                        val cavityCenter = Offset(
-                            mouthPos.x,
-                            mouthPos.y + cavityH * 0.24f
-                        )
+                        val cavityCenter = Offset(mouthPos.x, mouthPos.y + cavityH * 0.24f)
                         val cavityAlpha = ((openFactor - 0.08f) * 0.72f).coerceIn(0f, 0.64f)
                         drawOval(
                             brush = Brush.radialGradient(
@@ -422,13 +589,13 @@ fun AyeshaLivingCharacter(
                         )
                     }
 
-                    // 2. Rosy cheek blush during romantic / happy / pouting states
+                    // Cheek blush
                     if (emotion != AyeshaEmotion.TEARY) {
-                        val blushAlpha = when (emotion) {
-                            AyeshaEmotion.SHY_AFFECTION -> 0.34f
-                            AyeshaEmotion.HAPPY -> 0.22f
-                            AyeshaEmotion.POUTING -> 0.20f
-                            AyeshaEmotion.WARM -> 0.11f
+                        val blushBase = when (emotion) {
+                            AyeshaEmotion.SHY_AFFECTION -> 0.36f
+                            AyeshaEmotion.HAPPY -> 0.24f
+                            AyeshaEmotion.POUTING -> 0.22f
+                            AyeshaEmotion.WARM -> if (isRomanticMode) 0.18f else 0.11f
                             AyeshaEmotion.TEARY -> 0f
                         }
                         val blushRadius = eyeSpan * 0.42f
@@ -437,7 +604,7 @@ fun AyeshaLivingCharacter(
                         listOf(leftCheek, rightCheek).forEach { cheek ->
                             drawCircle(
                                 brush = Brush.radialGradient(
-                                    colors = listOf(Color(0xFFFF6D9D).copy(alpha = blushAlpha), Color.Transparent),
+                                    colors = listOf(Color(0xFFFF6D9D).copy(alpha = blushBase), Color.Transparent),
                                     center = cheek,
                                     radius = blushRadius
                                 ),
@@ -447,20 +614,27 @@ fun AyeshaLivingCharacter(
                         }
                     }
 
-                    // 3. Crisp lively eye catchlight when eyes are open
+                    // Eye catchlight (captivating dual-sparkle gaze during open eyes)
                     if (blinkAmount < 0.22f && emotion != AyeshaEmotion.TEARY) {
-                        val sparkleRadius = (eyeSpan * 0.030f).coerceAtLeast(1.2f)
-                        val sparkleAlpha = if (emotion == AyeshaEmotion.SHY_AFFECTION || emotion == AyeshaEmotion.HAPPY) 0.52f else 0.28f
+                        val sparkleRadius = (eyeSpan * 0.032f).coerceAtLeast(1.3f)
+                        val sparkleAlpha = if (emotion == AyeshaEmotion.SHY_AFFECTION || emotion == AyeshaEmotion.HAPPY || isRomanticMode) 0.60f else 0.34f
                         listOf(leftEyePos, rightEyePos).forEach { eye ->
                             drawCircle(
                                 color = Color.White.copy(alpha = sparkleAlpha),
                                 radius = sparkleRadius,
                                 center = Offset(eye.x - eyeSpan * 0.028f, eye.y - eyeSpan * 0.022f)
                             )
+                            if (isRomanticMode) {
+                                drawCircle(
+                                    color = Color(0xFFFFE6F2).copy(alpha = sparkleAlpha * 0.55f),
+                                    radius = sparkleRadius * 0.55f,
+                                    center = Offset(eye.x + eyeSpan * 0.022f, eye.y + eyeSpan * 0.018f)
+                                )
+                            }
                         }
                     }
 
-                    // 4. Natural skin-blended eyelid sweep + curved lash line locked to exact iris centers
+                    // Natural eyelid sweep locked to exact iris positions
                     if (blinkAmount > 0.06f) {
                         val eyeW = eyeSpan * 0.34f
                         val lidH = eyeSpan * 0.16f * blinkAmount
@@ -492,7 +666,7 @@ fun AyeshaLivingCharacter(
                         }
                     }
 
-                    // 5. Teary eye shimmer & animated glistening teardrop during TEARY emotion
+                    // Teary eye shimmer & animated glistening teardrop
                     if (emotion == AyeshaEmotion.TEARY) {
                         val glintRadius = eyeSpan * 0.13f
                         listOf(leftEyePos, rightEyePos).forEach { eye ->
