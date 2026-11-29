@@ -26,6 +26,13 @@ import com.example.live.LiveCallUiState
 import com.example.persona.AyeshaMode
 import com.example.persona.VoiceCatalog
 import com.example.persona.VoiceOption
+import com.example.video.AttachedSoundCue
+import com.example.video.Cartoon2dArtifact
+import com.example.video.Cartoon2dOutcome
+import com.example.video.CartoonExportState
+import com.example.video.CartoonMp4ExportOutcome
+import com.example.video.CartoonRatioPreset
+import com.example.video.CartoonVideoSpecResolver
 import com.example.video.CreatorChatMessage
 import com.example.video.CreatorChatOutcome
 import com.example.video.ShortsAnalyzeOutcome
@@ -37,6 +44,11 @@ import com.example.video.TrendPlatformFilter
 import com.example.video.TrendRadarOutcome
 import com.example.video.TrendRadarUiState
 import com.example.video.TrendRegion
+import com.example.video.VideoEditOutcome
+import com.example.video.VideoEditPlanOutcome
+import com.example.video.VideoEditProgressState
+import com.example.video.VideoEditorIntentRouter
+import com.example.video.VoicePitchPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -77,6 +89,12 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
     private val voiceSamplePlayer = container.voiceSamplePlayer
     private val shortsVideoAnalyzer = container.shortsVideoAnalyzer
     private val creatorCoachChatService = container.creatorCoachChatService
+    private val cartoon2dGeneratorService = container.cartoon2dGeneratorService
+    private val cartoonMp4Exporter = container.cartoonMp4Exporter
+    private val aiVideoEditPlannerService = container.aiVideoEditPlannerService
+    private val media3VideoEditor = container.media3VideoEditor
+    private val voiceClipRecorder = container.voiceClipRecorder
+    val memeSoundSearchService = container.memeSoundSearchService
     private val latestShortsDraftStore = container.latestShortsDraftStore
     private val trendRadarService = container.trendRadarService
 
@@ -543,20 +561,111 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun toggleCartoonMode(enabled: Boolean? = null) {
+        _shortsAnalyzerState.update { state ->
+            state.copy(isCartoonMode = enabled ?: !state.isCartoonMode)
+        }
+    }
+
+    fun setVideoEditMode(enabled: Boolean) {
+        _shortsAnalyzerState.update { it.copy(isVideoEditMode = enabled) }
+    }
+
+    fun toggleCartoonVoiceAndSfx(enabled: Boolean? = null) {
+        _shortsAnalyzerState.update { state ->
+            state.copy(cartoonVoiceAndSfxEnabled = enabled ?: !state.cartoonVoiceAndSfxEnabled)
+        }
+    }
+
+    fun attachSoundCue(cue: AttachedSoundCue) {
+        _shortsAnalyzerState.update { state ->
+            state.copy(attachedSfxCues = (state.attachedSfxCues + cue).take(12))
+        }
+    }
+
+    fun removeAttachedSoundCue(cueId: String) {
+        _shortsAnalyzerState.update { state ->
+            state.copy(attachedSfxCues = state.attachedSfxCues.filterNot { it.id == cueId })
+        }
+    }
+
+    fun setVoicePitchPreset(preset: VoicePitchPreset) {
+        _shortsAnalyzerState.update { it.copy(selectedVoicePitchPreset = preset) }
+    }
+
+    fun toggleStudioMicRecording() {
+        val current = _shortsAnalyzerState.value
+        if (current.isRecordingVoice) {
+            viewModelScope.launch {
+                val clip = voiceClipRecorder.stopAndSave(current.selectedVoicePitchPreset)
+                _shortsAnalyzerState.update {
+                    it.copy(
+                        isRecordingVoice = false,
+                        recordingElapsedSec = 0,
+                        recordedVoiceClip = clip ?: it.recordedVoiceClip
+                    )
+                }
+            }
+        } else {
+            _shortsAnalyzerState.update { it.copy(isRecordingVoice = true, recordingElapsedSec = 0) }
+            voiceClipRecorder.startRecording(viewModelScope, maxSeconds = 45)
+            viewModelScope.launch {
+                voiceClipRecorder.elapsedSec.collect { sec ->
+                    if (!_shortsAnalyzerState.value.isRecordingVoice) return@collect
+                    _shortsAnalyzerState.update { it.copy(recordingElapsedSec = sec) }
+                }
+            }
+        }
+    }
+
+    fun clearRecordedVoiceClip() {
+        _shortsAnalyzerState.update { it.copy(recordedVoiceClip = null) }
+    }
+
+    fun attachVideoForEdit(uriString: String) {
+        val parsed = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
+        _shortsAnalyzerState.update { it.copy(isCartoonMode = false, isVideoEditMode = true) }
+        onShortsVideoPicked(parsed)
+    }
+
+    fun setCartoonRatioPreset(preset: CartoonRatioPreset) {
+        _shortsAnalyzerState.update { it.copy(cartoonRatioPreset = preset) }
+    }
+
+    fun setCartoonDurationSec(sec: Int) {
+        val clamped = sec.coerceIn(
+            CartoonVideoSpecResolver.MIN_DURATION_SEC,
+            CartoonVideoSpecResolver.MAX_DURATION_SEC
+        )
+        _shortsAnalyzerState.update { it.copy(cartoonDurationSec = clamped) }
+    }
+
     fun sendCreatorChatMessage(rawText: String) {
         val current = _shortsAnalyzerState.value
         val trimmed = rawText.trim()
 
-        // If a video is attached, treat message text as note and run full Video Doctor + 3-platform analysis in chat
+        // If a video is attached, route between On-Device AI Video Editing and Shorts Video Doctor
         if (current.selectedVideoUri != null) {
+            val hasCustomAudio = current.recordedVoiceClip != null || current.attachedSfxCues.isNotEmpty()
+            val shouldEdit = VideoEditorIntentRouter.shouldRouteAttachedVideoToEdit(
+                prompt = trimmed,
+                isVideoEditMode = current.isVideoEditMode,
+                hasAttachedSfxOrMic = hasCustomAudio
+            )
             if (trimmed.isNotBlank()) {
                 _shortsAnalyzerState.update { it.copy(creatorNote = trimmed.take(300)) }
             }
-            analyzeSelectedShortsVideo()
+            if (shouldEdit) {
+                editSelectedVideoWithAi(trimmed)
+            } else {
+                analyzeSelectedShortsVideo()
+            }
             return
         }
 
-        if (trimmed.isEmpty() || current.isChatResponding || current.isAnalyzing) return
+        if (trimmed.isEmpty() || current.isChatResponding || current.isAnalyzing || current.isGeneratingCartoon || current.isEditingVideo) {
+            return
+        }
 
         val apiKey = keystore.getApiKey()
         if (apiKey.isNullOrBlank()) {
@@ -566,12 +675,87 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val previousCartoon = current.chatMessages.lastOrNull { it.cartoonArtifact != null }?.cartoonArtifact
+        val routeToCartoon = CartoonVideoSpecResolver.shouldRoutePromptToCartoon(
+            prompt = trimmed,
+            isCartoonMode = current.isCartoonMode,
+            hasPreviousCartoon = previousCartoon != null
+        )
+
         val userMsg = CreatorChatMessage(
             id = "u_${UUID.randomUUID()}",
             isUser = true,
             timestampMillis = System.currentTimeMillis(),
             textBn = trimmed
         )
+
+        if (routeToCartoon) {
+            val aspectSpec = CartoonVideoSpecResolver.resolveAspectSpec(trimmed, current.cartoonRatioPreset)
+            val durationSec = CartoonVideoSpecResolver.resolveDurationSec(trimmed, current.cartoonDurationSec)
+
+            _shortsAnalyzerState.update {
+                it.copy(
+                    isGeneratingCartoon = true,
+                    progressMessageBn = "২ডি কার্টুন কোড তৈরি হচ্ছে (${aspectSpec.label} • ${durationSec}সে)...",
+                    errorMessageBn = null,
+                    chatMessages = it.chatMessages + userMsg
+                )
+            }
+
+            viewModelScope.launch {
+                val outcome = cartoon2dGeneratorService.generateCartoon(
+                    apiKey = apiKey,
+                    prompt = trimmed,
+                    aspectSpec = aspectSpec,
+                    durationSec = durationSec,
+                    outputLanguage = _shortsAnalyzerState.value.outputLanguage,
+                    previousArtifact = previousCartoon,
+                    context = getApplication(),
+                    enableVoiceAndSfx = current.cartoonVoiceAndSfxEnabled,
+                    attachedSfxCues = current.attachedSfxCues,
+                    recordedVoiceClip = current.recordedVoiceClip,
+                    onProgress = { statusMsg ->
+                        _shortsAnalyzerState.update { it.copy(progressMessageBn = statusMsg) }
+                    }
+                )
+                when (outcome) {
+                    is Cartoon2dOutcome.Success -> {
+                        val replyMsg = CreatorChatMessage(
+                            id = "c_${UUID.randomUUID()}",
+                            isUser = false,
+                            timestampMillis = System.currentTimeMillis(),
+                            textBn = outcome.coachReplyBn,
+                            cartoonArtifact = outcome.artifact
+                        )
+                        _shortsAnalyzerState.update {
+                            it.copy(
+                                isGeneratingCartoon = false,
+                                progressMessageBn = "",
+                                chatMessages = it.chatMessages + replyMsg
+                            )
+                        }
+                    }
+                    is Cartoon2dOutcome.Failure -> {
+                        val errMsg = CreatorChatMessage(
+                            id = "ce_${UUID.randomUUID()}",
+                            isUser = false,
+                            timestampMillis = System.currentTimeMillis(),
+                            textBn = outcome.messageBn,
+                            isError = true
+                        )
+                        _shortsAnalyzerState.update {
+                            it.copy(
+                                isGeneratingCartoon = false,
+                                progressMessageBn = "",
+                                errorMessageBn = outcome.messageBn,
+                                chatMessages = it.chatMessages + errMsg
+                            )
+                        }
+                    }
+                }
+            }
+            return
+        }
 
         val historyBefore = current.chatMessages
         _shortsAnalyzerState.update {
@@ -619,6 +803,224 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
                             errorMessageBn = outcome.messageBn,
                             chatMessages = it.chatMessages + errMsg
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    fun exportCartoonToMp4(artifactId: String, onFinishedMessage: (String) -> Unit = {}) {
+        val current = _shortsAnalyzerState.value
+        if (current.cartoonExportState.isExporting) return
+        val artifact = current.chatMessages
+            .firstOrNull { it.cartoonArtifact?.id == artifactId }
+            ?.cartoonArtifact ?: return
+
+        _shortsAnalyzerState.update {
+            it.copy(
+                cartoonExportState = CartoonExportState(
+                    artifactId = artifactId,
+                    isExporting = true,
+                    progressFraction = 0.02f,
+                    statusBn = "MP4 রেন্ডার শুরু হচ্ছে..."
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            val outcome = cartoonMp4Exporter.exportToGallery(
+                context = getApplication(),
+                artifact = artifact,
+                onProgress = { frac, status ->
+                    _shortsAnalyzerState.update { state ->
+                        state.copy(
+                            cartoonExportState = state.cartoonExportState.copy(
+                                progressFraction = frac,
+                                statusBn = status
+                            )
+                        )
+                    }
+                }
+            )
+            when (outcome) {
+                is CartoonMp4ExportOutcome.Success -> {
+                    _shortsAnalyzerState.update { state ->
+                        val updatedMsgs = state.chatMessages.map { msg ->
+                            val existing = msg.cartoonArtifact
+                            if (existing != null && existing.id == artifactId) {
+                                msg.copy(
+                                    cartoonArtifact = existing.copy(
+                                        exportedVideoUri = outcome.contentUri,
+                                        exportedFileName = outcome.fileName
+                                    )
+                                )
+                            } else {
+                                msg
+                            }
+                        }
+                        state.copy(
+                            chatMessages = updatedMsgs,
+                            cartoonExportState = CartoonExportState()
+                        )
+                    }
+                    onFinishedMessage("গ্যালারিতে MP4 সেভ হয়েছে: ${outcome.fileName}")
+                }
+                is CartoonMp4ExportOutcome.Failure -> {
+                    _shortsAnalyzerState.update {
+                        it.copy(cartoonExportState = CartoonExportState())
+                    }
+                    onFinishedMessage(outcome.messageBn)
+                }
+            }
+        }
+    }
+
+    fun attachExportedCartoonForShortsAnalysis(uriString: String) {
+        val parsed = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
+        _shortsAnalyzerState.update { it.copy(isCartoonMode = false, isVideoEditMode = false) }
+        onShortsVideoPicked(parsed)
+    }
+
+    fun editSelectedVideoWithAi(prompt: String) {
+        val current = _shortsAnalyzerState.value
+        val uriString = current.selectedVideoUri ?: return
+        if (current.isEditingVideo || current.isAnalyzing) return
+
+        val apiKey = keystore.getApiKey()
+        if (apiKey.isNullOrBlank()) {
+            _shortsAnalyzerState.update {
+                it.copy(errorMessageBn = "প্রথমে যাচাইকৃত Gemini API কী যোগ করুন।")
+            }
+            return
+        }
+
+        val parsedUri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
+        val sizeMb = current.selectedVideoSizeBytes / (1024f * 1024f)
+        val durSec = (current.selectedVideoDurationMs / 1000L).coerceAtLeast(0L)
+        val metaText = buildString {
+            if (durSec > 0) append("${com.example.ui.components.formatDurationBn(durSec)} • ")
+            append("%.1f MB".format(sizeMb))
+        }
+        val effectivePrompt = prompt.ifBlank { "ভিডিওটি সুন্দর করে এডিট করো" }
+        val userMsg = CreatorChatMessage(
+            id = "ue_${UUID.randomUUID()}",
+            isUser = true,
+            timestampMillis = System.currentTimeMillis(),
+            textBn = effectivePrompt,
+            attachedVideoName = current.selectedVideoName.ifBlank { "ভিডিও.mp4" },
+            attachedVideoMeta = metaText
+        )
+
+        viewModelScope.launch {
+            _shortsAnalyzerState.update {
+                it.copy(
+                    isEditingVideo = true,
+                    progressMessageBn = "আয়শা ভিডিও এডিট প্ল্যান তৈরি করছে...",
+                    videoEditProgressState = VideoEditProgressState(
+                        isEditing = true,
+                        progressFraction = 0.05f,
+                        statusBn = "নির্দেশনা বোঝা হচ্ছে..."
+                    ),
+                    errorMessageBn = null,
+                    chatMessages = it.chatMessages + userMsg
+                )
+            }
+
+            val meta = withContext(Dispatchers.IO) {
+                media3VideoEditor.readMetadata(getApplication(), parsedUri)
+            }
+            val planOutcome = aiVideoEditPlannerService.planVideoEdit(
+                apiKey = apiKey,
+                prompt = effectivePrompt,
+                videoDurationMs = meta.durationMs.coerceAtLeast(current.selectedVideoDurationMs),
+                videoWidth = meta.width,
+                videoHeight = meta.height,
+                attachedSfxCues = current.attachedSfxCues,
+                hasRecordedVoice = current.recordedVoiceClip != null
+            )
+
+            when (planOutcome) {
+                is VideoEditPlanOutcome.Failure -> {
+                    val errReply = CreatorChatMessage(
+                        id = "ee_${UUID.randomUUID()}",
+                        isUser = false,
+                        timestampMillis = System.currentTimeMillis(),
+                        textBn = planOutcome.messageBn,
+                        isError = true
+                    )
+                    _shortsAnalyzerState.update {
+                        it.copy(
+                            isEditingVideo = false,
+                            progressMessageBn = "",
+                            videoEditProgressState = VideoEditProgressState(),
+                            errorMessageBn = planOutcome.messageBn,
+                            chatMessages = it.chatMessages + errReply
+                        )
+                    }
+                }
+                is VideoEditPlanOutcome.Success -> {
+                    val editOutcome = media3VideoEditor.applyEdit(
+                        context = getApplication(),
+                        sourceUri = parsedUri,
+                        sourceName = current.selectedVideoName.ifBlank { "ভিডিও.mp4" },
+                        plan = planOutcome.plan,
+                        attachedSfxCues = current.attachedSfxCues,
+                        recordedVoiceClip = current.recordedVoiceClip,
+                        onProgress = { frac, statusBn ->
+                            _shortsAnalyzerState.update {
+                                it.copy(
+                                    progressMessageBn = statusBn,
+                                    videoEditProgressState = VideoEditProgressState(
+                                        isEditing = true,
+                                        progressFraction = frac,
+                                        statusBn = statusBn
+                                    )
+                                )
+                            }
+                        }
+                    )
+                    when (editOutcome) {
+                        is VideoEditOutcome.Success -> {
+                            val replyMsg = CreatorChatMessage(
+                                id = "ae_${UUID.randomUUID()}",
+                                isUser = false,
+                                timestampMillis = System.currentTimeMillis(),
+                                textBn = "«${editOutcome.artifact.titleBn}» এডিট সম্পন্ন ও গ্যালারিতে সেভ হয়েছে!\n\n${editOutcome.artifact.editSummaryBn}",
+                                editedVideoArtifact = editOutcome.artifact
+                            )
+                            _shortsAnalyzerState.update {
+                                it.copy(
+                                    isEditingVideo = false,
+                                    progressMessageBn = "",
+                                    videoEditProgressState = VideoEditProgressState(),
+                                    selectedVideoUri = null,
+                                    selectedVideoName = "",
+                                    selectedVideoSizeBytes = 0L,
+                                    selectedVideoDurationMs = 0L,
+                                    creatorNote = "",
+                                    isVideoEditMode = false,
+                                    chatMessages = it.chatMessages + replyMsg
+                                )
+                            }
+                        }
+                        is VideoEditOutcome.Failure -> {
+                            val errReply = CreatorChatMessage(
+                                id = "ee_${UUID.randomUUID()}",
+                                isUser = false,
+                                timestampMillis = System.currentTimeMillis(),
+                                textBn = editOutcome.messageBn,
+                                isError = true
+                            )
+                            _shortsAnalyzerState.update {
+                                it.copy(
+                                    isEditingVideo = false,
+                                    progressMessageBn = "",
+                                    videoEditProgressState = VideoEditProgressState(),
+                                    errorMessageBn = editOutcome.messageBn,
+                                    chatMessages = it.chatMessages + errReply
+                                )
+                            }
+                        }
                     }
                 }
             }

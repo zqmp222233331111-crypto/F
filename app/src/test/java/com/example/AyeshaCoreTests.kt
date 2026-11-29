@@ -14,14 +14,30 @@ import com.example.persona.AyeshaMode
 import com.example.persona.AyeshaOutfit
 import com.example.persona.SystemInstructionBuilder
 import com.example.persona.VoiceCatalog
+import com.example.video.AiVideoEditPlannerService
+import com.example.video.Cartoon2dGeneratorService
+import com.example.video.CartoonRatioPreset
+import com.example.video.CartoonSfxCatalog
+import com.example.video.CartoonSfxSynthesizer
+import com.example.video.CartoonVideoSpecResolver
+import com.example.video.CartoonVoiceCatalog
+import com.example.video.CartoonVoiceSynthesizer
 import com.example.video.CreatorChatMessage
 import com.example.video.CreatorCoachChatService
+import com.example.video.DialogueTurnInfo
+import com.example.video.MemeSoundSearchService
 import com.example.video.ShortsOutputLanguage
 import com.example.video.ShortsPlatform
 import com.example.video.ShortsVideoAnalyzer
 import com.example.video.TrendPlatformFilter
 import com.example.video.TrendRadarService
 import com.example.video.TrendRegion
+import com.example.video.VideoColorFilter
+import com.example.video.VideoEditorIntentRouter
+import com.example.video.VoiceClipRecorder
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -475,5 +491,337 @@ class AyeshaCoreTests {
 
         val replyRaw = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"প্রথম ৩ সেকেন্ডে প্রশ্ন দিয়ে শুরু করুন।\"}]}}]}"
         assertEquals("প্রথম ৩ সেকেন্ডে প্রশ্ন দিয়ে শুরু করুন।", CreatorCoachChatService.parseChatReply(replyRaw))
+    }
+
+    @Test
+    fun `cartoon spec resolver honors exact prompt aspect ratio, duration up to 180s, and routing intent`() {
+        // Explicit ratio inside prompt overrides chip selection
+        val spec16x9 = CartoonVideoSpecResolver.resolveAspectSpec(
+            prompt = "16:9 এ সূর্যোদয় ও নদীর ২ডি কার্টুন বানাও",
+            selectedPreset = CartoonRatioPreset.PORTRAIT_9_16
+        )
+        assertEquals("16:9", spec16x9.label)
+        assertEquals(960, spec16x9.widthPx)
+        assertEquals(540, spec16x9.heightPx)
+
+        val specSquare = CartoonVideoSpecResolver.resolveAspectSpec(
+            prompt = "একটি স্কয়ার ভিডিও বানাও",
+            selectedPreset = CartoonRatioPreset.AUTO
+        )
+        assertEquals("1:1", specSquare.label)
+        assertEquals(720, specSquare.widthPx)
+        assertEquals(720, specSquare.heightPx)
+
+        val specCustom = CartoonVideoSpecResolver.resolveAspectSpec(
+            prompt = "২১:৯ সিনেমাটিক দৃশ্য দাও",
+            selectedPreset = CartoonRatioPreset.AUTO
+        )
+        assertEquals("21:9", specCustom.label)
+        assertEquals(0, specCustom.widthPx % 4)
+        assertEquals(0, specCustom.heightPx % 4)
+        assertTrue(specCustom.widthPx > specCustom.heightPx)
+
+        // Falls back to selected chip when prompt doesn't mention ratio, or 9:16 for AUTO
+        val chipFallback = CartoonVideoSpecResolver.resolveAspectSpec(
+            prompt = "বিড়ালের মজার গল্প বানাও",
+            selectedPreset = CartoonRatioPreset.PORTRAIT_4_5
+        )
+        assertEquals("4:5", chipFallback.label)
+        assertEquals(768, chipFallback.widthPx)
+        assertEquals(960, chipFallback.heightPx)
+
+        val autoDefault = CartoonVideoSpecResolver.resolveAspectSpec(
+            prompt = "বিড়ালের মজার গল্প বানাও",
+            selectedPreset = CartoonRatioPreset.AUTO
+        )
+        assertEquals("9:16", autoDefault.label)
+        assertEquals(540, autoDefault.widthPx)
+        assertEquals(960, autoDefault.heightPx)
+
+        // Duration parsing supports Bengali/English seconds & minutes capped at 180s
+        assertEquals(45, CartoonVideoSpecResolver.resolveDurationSec("৪৫ সেকেন্ডের কার্টুন দাও", 15))
+        assertEquals(120, CartoonVideoSpecResolver.resolveDurationSec("২ মিনিটের গল্প বানাও", 15))
+        assertEquals(180, CartoonVideoSpecResolver.resolveDurationSec("5 minutes video", 15))
+        assertEquals(15, CartoonVideoSpecResolver.resolveDurationSec("সময় বলিনি", 15))
+
+        // Routing intent distinguishes creation vs pure advice questions
+        assertTrue(CartoonVideoSpecResolver.shouldRoutePromptToCartoon("একটা ২ডি কার্টুন ভিডিও বানাও", false, false))
+        assertFalse(CartoonVideoSpecResolver.shouldRoutePromptToCartoon("কার্টুনে ভিউ বাড়ে কেন?", false, false))
+        assertTrue(CartoonVideoSpecResolver.shouldRoutePromptToCartoon("যেকোনো দৃশ্য", true, false))
+        assertTrue(CartoonVideoSpecResolver.shouldRoutePromptToCartoon("এবার 16:9 এ বদলাও", false, true))
+    }
+
+    @Test
+    fun `cartoon generator sanitizes JS, rejects unsafe network calls, and builds exact-canvas HTML`() {
+        val aspectSpec = CartoonVideoSpecResolver.resolveAspectSpec("16:9 বানাও", CartoonRatioPreset.AUTO)
+        val reqJson = Cartoon2dGeneratorService.buildGenerateRequestJson(
+            prompt = "উড়ন্ত পাখি ও নদী",
+            aspectSpec = aspectSpec,
+            durationSec = 30,
+            outputLanguage = ShortsOutputLanguage.BANGLA
+        )
+        assertTrue(reqJson.contains("W = 960, H = 540"))
+        assertTrue(reqJson.contains("Aspect Ratio: 16:9"))
+        assertTrue(reqJson.contains("Total Duration: 30 seconds"))
+
+        val fakeResponse = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "{\"titleBn\":\"নদী ও পাখি\",\"sceneSummaryBn\":\"একটি রঙিন নদীর তীরে পাখি উড়ে যাচ্ছে।\",\"jsCode\":\"function renderFrame(ctx, W, H, t, duration) { ctx.fillStyle = '#38bdf8'; ctx.fillRect(0, 0, W, H); }\"}"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = Cartoon2dGeneratorService.parseCartoonResponse(fakeResponse)
+        assertNotNull(parsed)
+        assertEquals("নদী ও পাখি", parsed!!.titleBn)
+
+        val validJs = Cartoon2dGeneratorService.normalizeAndValidateJs(parsed.jsCode)
+        assertNotNull(validJs)
+
+        val bareBodyWrapped = Cartoon2dGeneratorService.normalizeAndValidateJs(
+            "var r = Math.random(); ctx.fillStyle = '#000'; ctx.fillRect(0,0,W,H);"
+        )
+        assertNotNull(bareBodyWrapped)
+        assertTrue(bareBodyWrapped!!.contains("function renderFrame(ctx, W, H, t, duration)"))
+        assertFalse(bareBodyWrapped.contains("Math.random()"))
+
+        // Rejects unsafe scripts
+        assertEquals(null, Cartoon2dGeneratorService.normalizeAndValidateJs("fetch('https://evil.com'); ctx.fillRect(0,0,W,H);"))
+        assertEquals(null, Cartoon2dGeneratorService.normalizeAndValidateJs("function renderFrame(ctx, W, H, t, duration) { "))
+
+        val html = Cartoon2dGeneratorService.buildStandaloneHtml(aspectSpec, 30, validJs!!)
+        assertTrue(html.contains("<canvas id=\"stage\" width=\"960\" height=\"540\"></canvas>"))
+        assertTrue(html.contains("window.__ayeshaRenderAt"))
+        assertTrue(html.contains("Content-Security-Policy"))
+    }
+
+    @Test
+    fun `sfx catalog synthesizes 22 procedural presets with pitch scaling and round-trips PCM bytes`() {
+        assertEquals(22, CartoonSfxCatalog.presets.size)
+        val boing = CartoonSfxCatalog.findById("boing")
+        val normal = CartoonSfxSynthesizer.synthesizePcm16(boing, pitchScale = 1.0f)
+        val lower = CartoonSfxSynthesizer.synthesizePcm16(boing, pitchScale = 0.75f)
+        val higher = CartoonSfxSynthesizer.synthesizePcm16(boing, pitchScale = 1.35f)
+
+        assertTrue(normal.isNotEmpty())
+        assertTrue(lower.size > higher.size)
+        assertTrue(normal.any { it.toInt() != 0 })
+
+        // Verify all 22 procedural synth kinds execute cleanly without throwing or returning silence
+        CartoonSfxCatalog.presets.forEach { preset ->
+            val pcm = CartoonSfxSynthesizer.synthesizePcm16(preset)
+            assertTrue("${preset.id} non-empty", pcm.isNotEmpty())
+            assertTrue("${preset.id} audible", pcm.any { it.toInt() != 0 })
+        }
+
+        val bytes = CartoonSfxSynthesizer.shortsToBytesLe(normal)
+        val restored = CartoonSfxSynthesizer.bytesLeToShorts(bytes)
+        assertEquals(normal.size, restored.size)
+        assertEquals(normal[100], restored[100])
+    }
+
+    @Test
+    fun `meme sound search parses Wikimedia Commons and Internet Archive JSON responses`() {
+        val wmJson = """
+            {
+              "query": {
+                "pages": {
+                  "1234": {
+                    "title": "File:Cartoon_boing_sound.ogg",
+                    "imageinfo": [
+                      {
+                        "url": "https://upload.wikimedia.org/wikipedia/commons/a/ab/Cartoon_boing_sound.ogg",
+                        "mime": "audio/ogg",
+                        "size": 45210
+                      }
+                    ]
+                  },
+                  "9999": {
+                    "title": "File:Too_large.ogg",
+                    "imageinfo": [
+                      {
+                        "url": "https://upload.wikimedia.org/wikipedia/commons/b/bc/Too_large.ogg",
+                        "mime": "audio/ogg",
+                        "size": 9000000
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val wmItems = MemeSoundSearchService.parseWikimediaAudioJson(wmJson)
+        assertEquals(1, wmItems.size)
+        assertEquals("Cartoon boing sound", wmItems.first().title)
+        assertEquals("Wikimedia Commons", wmItems.first().sourceLabel)
+
+        val iaJson = """
+            {
+              "response": {
+                "docs": [
+                  { "identifier": "funny_laugh_01", "title": "Funny Laugh" },
+                  { "identifier": "", "title": "Invalid" }
+                ]
+              }
+            }
+        """.trimIndent()
+        val iaIds = MemeSoundSearchService.parseInternetArchiveSearchIds(iaJson)
+        assertEquals(1, iaIds.size)
+        assertEquals("funny_laugh_01" to "Funny Laugh", iaIds.first())
+    }
+
+    @Test
+    fun `voice pitch shifter preserves length, trims silence, and builds 24fps lip-sync JSON`() {
+        assertEquals(7, CartoonVoiceCatalog.presets.size)
+
+        // Generate 0.5s sine wave with leading/trailing silence
+        val sampleRate = CartoonSfxSynthesizer.SAMPLE_RATE
+        val padded = ShortArray(sampleRate) { i ->
+            if (i in 4800 until 16800) {
+                (sin(2.0 * PI * 220.0 * i / sampleRate) * 12000.0).roundToInt().toShort()
+            } else 0
+        }
+        val trimmed = CartoonVoiceSynthesizer.trimSilence(padded, threshold = 220, padSamples = 240)
+        assertTrue(trimmed.size < padded.size)
+        assertTrue(trimmed.size >= 12000)
+
+        val shifted = VoiceClipRecorder.applyOlaPitchShift(trimmed, 1.28f)
+        assertEquals(trimmed.size, shifted.size)
+
+        val speechFloat = FloatArray(sampleRate * 4) { i ->
+            if (i in (sampleRate / 2) until (sampleRate * 2)) 0.35f else 0f
+        }
+        val lipJson = CartoonVoiceSynthesizer.buildLipSyncJson(
+            speechSamples = speechFloat,
+            turns = listOf(
+                DialogueTurnInfo(
+                    speakerId = "char1",
+                    speakerNameBn = "মিন্টু",
+                    text = "হ্যালো!",
+                    startSec = 0.5f,
+                    endSec = 2.0f,
+                    voicePresetId = "funny_male"
+                )
+            ),
+            durationSec = 4,
+            fps = 24
+        )
+        assertTrue(lipJson.contains("\"fps\":24"))
+        assertTrue(lipJson.contains("\"char1\""))
+        assertTrue(lipJson.contains("\"amp\""))
+        assertTrue(lipJson.contains("\"spk\""))
+    }
+
+    @Test
+    fun `video editor intent router and AI planner parse trim, speed, aspect, filter, overlays, and SFX`() {
+        assertTrue(VideoEditorIntentRouter.shouldRouteAttachedVideoToEdit("প্রথম ২ সেকেন্ড কেটে দে", false, false))
+        assertTrue(VideoEditorIntentRouter.shouldRouteAttachedVideoToEdit("ভিডিও স্লো মোশন ও সাদা-কালো করো", false, false))
+        assertFalse(VideoEditorIntentRouter.shouldRouteAttachedVideoToEdit("ভাইরাল টাইটেল ও হ্যাশট্যাগ দাও", false, false))
+        assertTrue(VideoEditorIntentRouter.shouldRouteAttachedVideoToEdit("কোনো এডিট", true, false))
+
+        assertEquals("9:16" to (9f / 16f), VideoEditorIntentRouter.parseAspectRatioLabel("9:16"))
+        assertEquals("21:9" to (21f / 9f), VideoEditorIntentRouter.parseAspectRatioLabel("21:9"))
+        assertEquals(null, VideoEditorIntentRouter.parseAspectRatioLabel("original"))
+
+        val reqJson = AiVideoEditPlannerService.buildPlanRequestJson(
+            prompt = "২ থেকে ৮ সেকেন্ড রাখো, ১.৫x স্পিড ও ৯:১৬ করো",
+            videoDurationMs = 15_000L,
+            videoWidth = 1920,
+            videoHeight = 1080,
+            attachedSfxCues = emptyList(),
+            hasRecordedVoice = true
+        )
+        assertTrue(reqJson.contains("15000ms"))
+        assertTrue(reqJson.contains("1920x1080"))
+        assertTrue(reqJson.contains("hasRecordedVoice` is true"))
+
+        val fakePlanResp = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "{\"titleBn\":\"দ্রুত রিলস এডিট\",\"summaryBn\":\"২-৮ সেকেন্ড কেটে ৯:১৬ ও সাদা-কালো করা হয়েছে।\",\"trimStartMs\":2000,\"trimEndMs\":8000,\"speedMultiplier\":6.5,\"targetAspectLabel\":\"9:16\",\"colorFilter\":\"bw\",\"muteOriginalAudio\":false,\"originalAudioVolume\":0.35,\"textOverlays\":[{\"text\":\"দারুণ মুহূর্ত!\",\"startMs\":500,\"endMs\":3000,\"position\":\"top\"}],\"sfxCues\":[{\"sfxId\":\"vine_boom\",\"atSec\":1.2,\"pitchScale\":1.1}]}"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val plan = AiVideoEditPlannerService.parseEditPlanResponse(fakePlanResp, 15_000L)
+        assertNotNull(plan)
+        assertEquals("দ্রুত রিলস এডিট", plan!!.titleBn)
+        assertEquals(2000L, plan.trimStartMs)
+        assertEquals(8000L, plan.trimEndMs)
+        assertEquals(4.0f, plan.speedMultiplier) // clamped safely to 4.0
+        assertEquals("9:16", plan.targetAspectLabel)
+        assertEquals(VideoColorFilter.BLACK_WHITE, plan.colorFilter)
+        assertEquals(1, plan.textOverlays.size)
+        assertEquals("দারুণ মুহূর্ত!", plan.textOverlays.first().text)
+        assertEquals(1, plan.sfxCues.size)
+        assertEquals("vine_boom", plan.sfxCues.first().sfxId)
+    }
+
+    @Test
+    fun `cartoon generator parses dialogueLines, sfxCues, and injects real lip-sync globals`() {
+        assertTrue(CartoonVideoSpecResolver.shouldGenerateVoiceAudio("চরিত্র কথা বলবে এমন কার্টুন দাও", false, false, false))
+        assertTrue(CartoonVideoSpecResolver.shouldRoutePromptToCartoon("কথা বলা বিড়ালের কার্টুন বানাও", false, false))
+        assertTrue(CartoonVideoSpecResolver.shouldRoutePromptToCartoon("ভয়েস যোগ করো", false, true))
+
+        val spec = CartoonVideoSpecResolver.resolveAspectSpec("9:16", CartoonRatioPreset.PORTRAIT_9_16)
+        val reqWithAudio = Cartoon2dGeneratorService.buildGenerateRequestJson(
+            prompt = "দুই বন্ধু কথা বলছে",
+            aspectSpec = spec,
+            durationSec = 15,
+            outputLanguage = ShortsOutputLanguage.BANGLA,
+            enableVoiceAndSfx = true
+        )
+        assertTrue(reqWithAudio.contains("getSpeakerSpeech"))
+        assertTrue(reqWithAudio.contains("drawCartoonMouth"))
+
+        val fakeResp = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "{\"titleBn\":\"দুই বন্ধুর আড্ডা\",\"sceneSummaryBn\":\"দুজন মজার গল্প করছে।\",\"jsCode\":\"function renderFrame(ctx, W, H, t, duration) { var m = getSpeakerSpeech('char1', t); drawCartoonMouth(ctx, W/2, H/2, 20, m); }\",\"dialogueLines\":[{\"speakerId\":\"char1\",\"speakerNameBn\":\"রনি\",\"text\":\"কেমন আছো বন্ধু?\",\"voicePresetId\":\"friendly_male\",\"pauseAfterMs\":250}],\"sfxCues\":[{\"sfxId\":\"giggle\",\"atSec\":1.8,\"pitchScale\":1.1}]}"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = Cartoon2dGeneratorService.parseCartoonResponse(fakeResp)
+        assertNotNull(parsed)
+        assertEquals(1, parsed!!.dialogueLines.size)
+        assertEquals("char1", parsed.dialogueLines.first().speakerId)
+        assertEquals("friendly_male", parsed.dialogueLines.first().voicePresetId)
+        assertEquals(1, parsed.sfxCues.size)
+        assertEquals("giggle", parsed.sfxCues.first().sfxId)
+
+        val html = Cartoon2dGeneratorService.buildStandaloneHtml(
+            aspectSpec = spec,
+            durationSec = 15,
+            jsCode = parsed.jsCode,
+            lipSyncFramesJson = "{\"fps\":24,\"speakers\":[\"char1\"],\"amp\":[0.5],\"spk\":[0]}"
+        )
+        assertTrue(html.contains("window.__AYESHA_LIPSYNC__"))
+        assertTrue(html.contains("function getSpeakerSpeech(speakerId, t)"))
+        assertTrue(html.contains("function drawCartoonMouth(c, x, y, r, mouthOpen)"))
     }
 }

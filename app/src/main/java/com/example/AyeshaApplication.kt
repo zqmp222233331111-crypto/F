@@ -12,10 +12,16 @@ import com.example.live.CallAutoMemorySummarizer
 import com.example.live.LiveSessionManager
 import com.example.live.LiveWebSearchService
 import com.example.live.VoiceSamplePlayer
+import com.example.video.AiVideoEditPlannerService
+import com.example.video.Cartoon2dGeneratorService
+import com.example.video.CartoonMp4Exporter
 import com.example.video.CreatorCoachChatService
 import com.example.video.LatestShortsDraftStore
+import com.example.video.Media3VideoEditor
+import com.example.video.MemeSoundSearchService
 import com.example.video.ShortsVideoAnalyzer
 import com.example.video.TrendRadarService
+import com.example.video.VoiceClipRecorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +40,12 @@ class AppContainer(context: Context) {
     val latestShortsDraftStore by lazy { LatestShortsDraftStore(appContext) }
     val shortsVideoAnalyzer by lazy(LazyThreadSafetyMode.NONE) { ShortsVideoAnalyzer() }
     val creatorCoachChatService by lazy(LazyThreadSafetyMode.NONE) { CreatorCoachChatService() }
+    val memeSoundSearchService by lazy(LazyThreadSafetyMode.NONE) { MemeSoundSearchService() }
+    val cartoon2dGeneratorService by lazy(LazyThreadSafetyMode.NONE) { Cartoon2dGeneratorService() }
+    val cartoonMp4Exporter by lazy(LazyThreadSafetyMode.NONE) { CartoonMp4Exporter() }
+    val aiVideoEditPlannerService by lazy(LazyThreadSafetyMode.NONE) { AiVideoEditPlannerService() }
+    val media3VideoEditor by lazy(LazyThreadSafetyMode.NONE) { Media3VideoEditor(memeSoundSearchService) }
+    val voiceClipRecorder by lazy { VoiceClipRecorder(appContext) }
     val trendRadarService by lazy(LazyThreadSafetyMode.NONE) { TrendRadarService() }
     val liveWebSearchService by lazy(LazyThreadSafetyMode.NONE) { LiveWebSearchService() }
     val callAutoMemorySummarizer by lazy(LazyThreadSafetyMode.NONE) { CallAutoMemorySummarizer() }

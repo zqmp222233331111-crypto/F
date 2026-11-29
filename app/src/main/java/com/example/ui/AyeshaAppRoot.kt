@@ -467,7 +467,25 @@ fun AyeshaAppRoot(viewModel: AyeshaViewModel) {
                                             onOpenConnectionSettings = {
                                                 currentTab = MainTab.SETTINGS
                                                 activeSettingsSubPage = SettingsSubPage.CONNECTION
-                                            }
+                                            },
+                                            onToggleCartoonMode = { viewModel.toggleCartoonMode() },
+                                            onSelectCartoonRatio = { preset -> viewModel.setCartoonRatioPreset(preset) },
+                                            onSelectCartoonDuration = { sec -> viewModel.setCartoonDurationSec(sec) },
+                                            onExportCartoonMp4 = { artifactId, onDone ->
+                                                viewModel.exportCartoonToMp4(artifactId, onDone)
+                                            },
+                                            onUseCartoonForShortsAnalysis = { uri ->
+                                                viewModel.attachExportedCartoonForShortsAnalysis(uri)
+                                            },
+                                            onReEditVideo = { uri -> viewModel.attachVideoForEdit(uri) },
+                                            onSetVideoEditMode = { enabled -> viewModel.setVideoEditMode(enabled) },
+                                            onToggleCartoonVoiceAndSfx = { viewModel.toggleCartoonVoiceAndSfx() },
+                                            onAttachSoundCue = { cue -> viewModel.attachSoundCue(cue) },
+                                            onRemoveSoundCue = { id -> viewModel.removeAttachedSoundCue(id) },
+                                            onSetVoicePitchPreset = { preset -> viewModel.setVoicePitchPreset(preset) },
+                                            onToggleStudioMicRecording = { viewModel.toggleStudioMicRecording() },
+                                            onClearRecordedVoiceClip = { viewModel.clearRecordedVoiceClip() },
+                                            memeSoundSearchService = viewModel.memeSoundSearchService
                                         )
 
                                         MainTab.HISTORY -> HistoryScreen(

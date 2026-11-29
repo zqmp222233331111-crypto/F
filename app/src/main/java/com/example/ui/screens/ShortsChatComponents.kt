@@ -47,6 +47,7 @@ import com.example.ui.theme.NavySurface
 import com.example.ui.theme.NavySurfaceHigh
 import com.example.ui.theme.RoseDanger
 import com.example.ui.theme.TealSuccess
+import com.example.video.CartoonExportState
 import com.example.video.CreatorChatMessage
 import com.example.video.ShortsAnalysisResult
 import com.example.video.ShortsPlatform
@@ -59,10 +60,10 @@ fun CreatorCoachWelcomeBlock(
     onPickVideo: () -> Unit
 ) {
     val starterPrompts = listOf(
+        "9:16 এ একটি মজার ২ডি কার্টুন ভিডিও বানাও",
+        "16:9 এ সূর্যোদয় ও নদীর ২ডি অ্যানিমেশন বানাও",
         "৩ সেকেন্ডের ভাইরাল হুক লিখে দাও",
-        "TikTok ক্যাপশন ও হ্যাশট্যাগ সাজিয়ে দাও",
-        "আমার শর্টস স্ক্রিপ্ট ভালো করে দাও",
-        "শর্টস ভিডিওতে ভিউ ড্রপ কমানোর উপায় বলো"
+        "আমার শর্টস স্ক্রিপ্ট ও ক্যাপশন ভালো করে দাও"
     )
 
     AyeshaCard(highlightBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) {
@@ -81,7 +82,7 @@ fun CreatorCoachWelcomeBlock(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "এখানে চ্যাটে লিখে বা নিচের `+` বাটনে ভিডিও দিয়ে স্ক্রিপ্ট, হুক, টাইটেল, ক্যাপশন ও ৩ প্ল্যাটফর্ম প্যাক তৈরি করে নিতে পারেন। চাইলে ওপরে কল আইকন থেকে সরাসরি অডিও বা ভিডিও কলেও কথা বলতে পারেন।",
+            text = "এখানে চ্যাটে লিখে কথা বলা ২ডি কার্টুন (যেকোনো রেশিওতে ও সর্বোচ্চ ৩ মিনিট), মজার মিম/কার্টুন সাউন্ড ইফেক্ট, নিজের ভিডিও AI দিয়ে এডিট, অথবা ৩ প্ল্যাটফর্মের ভাইরাল টাইটেল-হ্যাশট্যাগ সব একসাথে করতে পারেন।",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -131,6 +132,10 @@ fun CreatorCoachChatBubbleItem(
     activeLatestResult: ShortsAnalysisResult?,
     selectedVideoUriFallback: String?,
     isPhoneControlReady: Boolean,
+    cartoonExportState: CartoonExportState,
+    onExportCartoonMp4: (String) -> Unit,
+    onUseCartoonForShortsAnalysis: (String) -> Unit,
+    onReEditVideo: (String) -> Unit = {},
     onSelectSubTab: (ShortsSubTab) -> Unit,
     onTrendNicheChange: (String) -> Unit,
     onFetchTrends: (String?) -> Unit,
@@ -282,6 +287,27 @@ fun CreatorCoachChatBubbleItem(
                     onDescriptionEdited = onDescriptionEdited,
                     onStartVoiceAssistCall = onStartVoiceAssistCall,
                     onOpenPhoneControlSettings = onOpenPhoneControlSettings,
+                    onShowMessage = onShowMessage
+                )
+            }
+
+            // Render interactive 2D cartoon live canvas + MP4 export card when generated
+            message.cartoonArtifact?.let { artifact ->
+                Cartoon2dArtifactCard(
+                    artifact = artifact,
+                    exportState = cartoonExportState,
+                    onExportMp4 = onExportCartoonMp4,
+                    onUseForShortsAnalysis = onUseCartoonForShortsAnalysis,
+                    onShowMessage = onShowMessage
+                )
+            }
+
+            // Render on-device Media3 AI-edited video preview & share card when generated
+            message.editedVideoArtifact?.let { edited ->
+                EditedVideoArtifactCard(
+                    artifact = edited,
+                    onReEditVideo = onReEditVideo,
+                    onUseForShortsAnalysis = onUseCartoonForShortsAnalysis,
                     onShowMessage = onShowMessage
                 )
             }

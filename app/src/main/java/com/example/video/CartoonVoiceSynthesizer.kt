@@ -1,0 +1,472 @@
+package com.example.video
+
+import android.content.Context
+import android.util.Base64
+import com.example.live.GeminiLiveClient
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+data class CartoonVoicePreset(
+    val id: String,
+    val labelBn: String,
+    val geminiVoiceName: String,
+    val pitchShift: Float,
+    val actingDirection: String
+)
+
+data class DialogueLineSpec(
+    val speakerId: String,
+    val speakerNameBn: String,
+    val text: String,
+    val voicePresetId: String,
+    val pauseAfterMs: Int = 280
+)
+
+data class SfxCueSpec(
+    val sfxId: String,
+    val atSec: Float,
+    val pitchScale: Float = 1.0f,
+    val isOnline: Boolean = false,
+    val onlineAudioUrl: String? = null
+)
+
+data class SynthesizedCartoonAudioResult(
+    val pcmFilePath: String,
+    val durationSec: Int,
+    val dialogueTurns: List<DialogueTurnInfo>,
+    val sfxCount: Int,
+    val lipSyncFramesJson: String
+)
+
+object CartoonVoiceCatalog {
+    val presets: List<CartoonVoicePreset> = listOf(
+        CartoonVoicePreset(
+            id = "hero_female",
+            labelBn = "উষ্ণ নারী কণ্ঠ",
+            geminiVoiceName = "Sulafat",
+            pitchShift = 1.0f,
+            actingDirection = "warm, natural, expressive Bangladeshi storytelling voice"
+        ),
+        CartoonVoicePreset(
+            id = "youth_girl",
+            labelBn = "চনমনে মেয়ে/তরুণী",
+            geminiVoiceName = "Leda",
+            pitchShift = 1.04f,
+            actingDirection = "bright, lively, playful cartoon character voice"
+        ),
+        CartoonVoicePreset(
+            id = "confident_female",
+            labelBn = "দৃঢ়/বুদ্ধিমতী কণ্ঠ",
+            geminiVoiceName = "Kore",
+            pitchShift = 1.0f,
+            actingDirection = "clear, confident, expressive voice"
+        ),
+        CartoonVoicePreset(
+            id = "friendly_male",
+            labelBn = "বন্ধুসুলভ পুরুষ কণ্ঠ",
+            geminiVoiceName = "Charon",
+            pitchShift = 1.0f,
+            actingDirection = "friendly, expressive natural male cartoon character voice"
+        ),
+        CartoonVoicePreset(
+            id = "funny_male",
+            labelBn = "মজার কমেডি কণ্ঠ",
+            geminiVoiceName = "Puck",
+            pitchShift = 1.08f,
+            actingDirection = "energetic, witty, comedic cartoon character voice"
+        ),
+        CartoonVoicePreset(
+            id = "deep_boss",
+            labelBn = "গম্ভীর/দানব কণ্ঠ",
+            geminiVoiceName = "Fenrir",
+            pitchShift = 0.86f,
+            actingDirection = "deep, dramatic, booming cartoon boss or narrator voice"
+        ),
+        CartoonVoicePreset(
+            id = "cute_kid",
+            labelBn = "ছোট বাচ্চা/প্রাণী",
+            geminiVoiceName = "Zephyr",
+            pitchShift = 1.24f,
+            actingDirection = "adorable, excited, cute little character voice"
+        )
+    )
+
+    fun findPreset(id: String?): CartoonVoicePreset =
+        presets.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: presets.first()
+
+    fun validIdsPromptHint(): String =
+        presets.joinToString(", ") { "${it.id} (${it.labelBn})" }
+}
+
+/**
+ * Synthesizes expressive multi-character Bengali/English cartoon dialogue via Gemini Live audio,
+ * mixes procedural & online meme SFX + optional creator voice clips into a single 24kHz PCM buffer,
+ * and computes exact 24fps RMS speech + active speakerId data for frame-accurate mouth lip-sync.
+ */
+class CartoonVoiceSynthesizer(
+    private val memeSoundSearchService: MemeSoundSearchService = MemeSoundSearchService(),
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .build()
+) {
+    suspend fun buildAudioTrack(
+        context: Context,
+        apiKey: String,
+        targetDurationSec: Int,
+        fps: Int,
+        dialogueLines: List<DialogueLineSpec>,
+        sfxCues: List<SfxCueSpec>,
+        attachedSfxCues: List<AttachedSoundCue>,
+        recordedVoiceClip: RecordedVoiceClip?
+    ): SynthesizedCartoonAudioResult? = withContext(Dispatchers.IO) {
+        val sampleRate = CartoonSfxSynthesizer.SAMPLE_RATE
+        val placedDialogueTurns = mutableListOf<Pair<DialogueTurnInfo, ShortArray>>()
+
+        // 1. Synthesize AI character dialogue lines OR use user's recorded mic clip
+        if (recordedVoiceClip != null && File(recordedVoiceClip.pcmFilePath).exists()) {
+            val rawMic = CartoonSfxSynthesizer.bytesLeToShorts(File(recordedVoiceClip.pcmFilePath).readBytes())
+            val speakerId = dialogueLines.firstOrNull()?.speakerId ?: "char1"
+            val speakerName = dialogueLines.firstOrNull()?.speakerNameBn ?: "নিজের ভয়েস"
+            val durMs = (rawMic.size * 1000L) / sampleRate
+            placedDialogueTurns += DialogueTurnInfo(
+                speakerId = speakerId,
+                speakerNameBn = speakerName,
+                text = recordedVoiceClip.labelBn,
+                startSec = 0.2f,
+                endSec = (0.2f + durMs / 1000f),
+                voicePresetId = "mic"
+            ) to rawMic
+        } else if (dialogueLines.isNotEmpty() && apiKey.isNotBlank()) {
+            var cursorSec = 0.25f
+            for (line in dialogueLines.take(8)) {
+                val preset = CartoonVoiceCatalog.findPreset(line.voicePresetId)
+                val rawPcm = synthesizeSingleLineViaGeminiLive(
+                    apiKey = apiKey,
+                    text = line.text,
+                    preset = preset
+                ) ?: continue
+                var samples = trimSilence(rawPcm)
+                if (samples.size < 1200) continue
+                if (abs(preset.pitchShift - 1.0f) > 0.03f) {
+                    samples = VoiceClipRecorder.applyOlaPitchShift(samples, preset.pitchShift)
+                }
+                val durSec = samples.size.toFloat() / sampleRate.toFloat()
+                val startSec = cursorSec
+                val endSec = startSec + durSec
+                placedDialogueTurns += DialogueTurnInfo(
+                    speakerId = line.speakerId,
+                    speakerNameBn = line.speakerNameBn,
+                    text = line.text,
+                    startSec = startSec,
+                    endSec = endSec,
+                    voicePresetId = preset.id
+                ) to samples
+                cursorSec = endSec + (line.pauseAfterMs.coerceIn(120, 1200) / 1000f)
+            }
+        }
+
+        val combinedSfx = (sfxCues + attachedSfxCues.mapIndexed { idx, cue ->
+            SfxCueSpec(
+                sfxId = cue.presetId ?: cue.id,
+                atSec = cue.atSec ?: ((idx + 1) * max(1.0f, targetDurationSec / (attachedSfxCues.size + 1f))),
+                pitchScale = cue.pitchScale,
+                isOnline = cue.isOnline,
+                onlineAudioUrl = cue.onlineAudioUrl
+            )
+        })
+
+        if (placedDialogueTurns.isEmpty() && combinedSfx.isEmpty()) {
+            return@withContext null
+        }
+
+        // Compute effective video duration (expand slightly if spoken dialogue exceeds user's initial duration, capped at 180s)
+        val latestSpeechEnd = placedDialogueTurns.maxOfOrNull { it.first.endSec } ?: 0f
+        val effectiveDurationSec = max(targetDurationSec, kotlin.math.ceil(latestSpeechEnd + 0.6f).toInt())
+            .coerceIn(CartoonVideoSpecResolver.MIN_DURATION_SEC, CartoonVideoSpecResolver.MAX_DURATION_SEC)
+
+        val totalSamples = effectiveDurationSec * sampleRate
+        val mixFloat = FloatArray(totalSamples)
+        val speechOnlyFloat = FloatArray(totalSamples)
+
+        // 2. Place dialogue clips cleanly on timeline
+        for ((turn, samples) in placedDialogueTurns) {
+            val startIdx = (turn.startSec * sampleRate).roundToInt().coerceIn(0, max(0, totalSamples - 1))
+            for (i in samples.indices) {
+                val dst = startIdx + i
+                if (dst >= totalSamples) break
+                val v = samples[i] / 32768f
+                mixFloat[dst] += v
+                speechOnlyFloat[dst] += v
+            }
+        }
+
+        // 3. Mix procedural + online meme SFX cues onto timeline
+        var appliedSfxCount = 0
+        for (cue in combinedSfx.take(16)) {
+            val sfxSamples: ShortArray? = if (cue.isOnline && !cue.onlineAudioUrl.isNullOrBlank()) {
+                memeSoundSearchService.downloadAndDecodePcm24k(context, cue.onlineAudioUrl, maxSeconds = 6)
+            } else {
+                val preset = CartoonSfxCatalog.findById(cue.sfxId)
+                CartoonSfxSynthesizer.synthesizePcm16(preset, pitchScale = cue.pitchScale, volume = 0.72f)
+            }
+            if (sfxSamples != null && sfxSamples.isNotEmpty()) {
+                val startIdx = (cue.atSec * sampleRate).roundToInt()
+                    .coerceIn(0, max(0, totalSamples - 1))
+                for (i in sfxSamples.indices) {
+                    val dst = startIdx + i
+                    if (dst >= totalSamples) break
+                    mixFloat[dst] += (sfxSamples[i] / 32768f) * 0.72f
+                }
+                appliedSfxCount++
+            }
+        }
+
+        // 4. Soft-limit master PCM buffer so dialogue + SFX never distort/clip
+        val finalPcm = ShortArray(totalSamples)
+        for (i in 0 until totalSamples) {
+            val limited = Math.tanh(mixFloat[i].toDouble()).toFloat()
+            finalPcm[i] = (limited * 32767f).roundToInt().coerceIn(-32767, 32767).toShort()
+        }
+
+        val audioDir = File(context.cacheDir, "cartoon_audio").apply { mkdirs() }
+        val pcmFile = File(audioDir, "track_${System.currentTimeMillis()}.pcm")
+        pcmFile.writeBytes(CartoonSfxSynthesizer.shortsToBytesLe(finalPcm))
+
+        val turnsOnly = placedDialogueTurns.map { it.first }
+        val lipSyncJson = buildLipSyncJson(
+            speechSamples = speechOnlyFloat,
+            turns = turnsOnly,
+            durationSec = effectiveDurationSec,
+            fps = fps,
+            sampleRate = sampleRate
+        )
+
+        SynthesizedCartoonAudioResult(
+            pcmFilePath = pcmFile.absolutePath,
+            durationSec = effectiveDurationSec,
+            dialogueTurns = turnsOnly,
+            sfxCount = appliedSfxCount,
+            lipSyncFramesJson = lipSyncJson
+        )
+    }
+
+    private suspend fun synthesizeSingleLineViaGeminiLive(
+        apiKey: String,
+        text: String,
+        preset: CartoonVoicePreset
+    ): ShortArray? = withTimeoutOrNull(22_000L) {
+        suspendCancellableCoroutine { cont ->
+            val pcmOut = ByteArrayOutputStream()
+            val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
+            val req = Request.Builder()
+                .url("${GeminiLiveClient.LIVE_WS_URL}?key=$encodedKey")
+                .addHeader("x-goog-api-key", apiKey.trim())
+                .build()
+
+            var wsRef: WebSocket? = null
+            var finished = false
+            fun finish(result: ShortArray?) {
+                if (finished) return
+                finished = true
+                runCatching { wsRef?.close(1000, "Done") }
+                if (cont.isActive) cont.resume(result)
+            }
+
+            wsRef = httpClient.newWebSocket(req, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    val setup = JSONObject().put(
+                        "setup",
+                        JSONObject()
+                            .put("model", GeminiLiveClient.MODEL_RESOURCE)
+                            .put(
+                                "generationConfig",
+                                JSONObject()
+                                    .put("responseModalities", JSONArray().put("AUDIO"))
+                                    .put(
+                                        "speechConfig",
+                                        JSONObject().put(
+                                            "voiceConfig",
+                                            JSONObject().put(
+                                                "prebuiltVoiceConfig",
+                                                JSONObject().put("voiceName", preset.geminiVoiceName)
+                                            )
+                                        )
+                                    )
+                            )
+                            .put(
+                                "systemInstruction",
+                                JSONObject().put(
+                                    "parts",
+                                    JSONArray().put(
+                                        JSONObject().put(
+                                            "text",
+                                            "You are a professional human voice actor (${preset.actingDirection}). " +
+                                                "Speak ONLY the exact dialogue line given by the user naturally with genuine human emotion, warmth, and lively pacing—never robotic, never adding extra commentary, greetings, or explanations."
+                                        )
+                                    )
+                                )
+                            )
+                    )
+                    webSocket.send(setup.toString())
+                }
+
+                override fun onMessage(webSocket: WebSocket, textMsg: String) {
+                    handleWsText(webSocket, textMsg)
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    handleWsText(webSocket, bytes.utf8())
+                }
+
+                private fun handleWsText(webSocket: WebSocket, raw: String) {
+                    try {
+                        val root = JSONObject(raw)
+                        if (root.has("setupComplete")) {
+                            val prompt = JSONObject().put(
+                                "clientContent",
+                                JSONObject()
+                                    .put(
+                                        "turns",
+                                        JSONArray().put(
+                                            JSONObject()
+                                                .put("role", "user")
+                                                .put(
+                                                    "parts",
+                                                    JSONArray().put(
+                                                        JSONObject().put("text", text)
+                                                    )
+                                                )
+                                        )
+                                    )
+                                    .put("turnComplete", true)
+                            )
+                            webSocket.send(prompt.toString())
+                            return
+                        }
+                        if (root.has("error")) {
+                            finish(null)
+                            return
+                        }
+                        val sc = root.optJSONObject("serverContent") ?: return
+                        val parts = sc.optJSONObject("modelTurn")?.optJSONArray("parts")
+                        if (parts != null) {
+                            for (i in 0 until parts.length()) {
+                                val inline = parts.getJSONObject(i).optJSONObject("inlineData")
+                                if (inline != null && inline.optString("mimeType").startsWith("audio/")) {
+                                    val bytes = Base64.decode(inline.optString("data"), Base64.DEFAULT)
+                                    pcmOut.write(bytes)
+                                }
+                            }
+                        }
+                        if (sc.optBoolean("turnComplete", false)) {
+                            val bytes = pcmOut.toByteArray()
+                            val shorts = if (bytes.size >= 4) CartoonSfxSynthesizer.bytesLeToShorts(bytes) else null
+                            finish(shorts)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    finish(null)
+                }
+            })
+
+            cont.invokeOnCancellation {
+                finished = true
+                runCatching { wsRef?.close(1000, "Cancelled") }
+            }
+        }
+    }
+
+    companion object {
+        private val moshi = Moshi.Builder().build()
+        private val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+        private val mapAdapter = moshi.adapter<Map<String, Any?>>(mapType)
+
+        fun trimSilence(samples: ShortArray, threshold: Int = 220, padSamples: Int = 960): ShortArray {
+            if (samples.isEmpty()) return samples
+            var first = -1
+            var last = -1
+            for (i in samples.indices) {
+                if (abs(samples[i].toInt()) > threshold) {
+                    if (first < 0) first = i
+                    last = i
+                }
+            }
+            if (first < 0 || last < first) return samples
+            val start = (first - padSamples).coerceAtLeast(0)
+            val end = (last + padSamples).coerceAtMost(samples.lastIndex)
+            return samples.copyOfRange(start, end + 1)
+        }
+
+        /**
+         * Generates compact 24fps JSON consumed by HTML5 Canvas `getSpeakerSpeech(speakerId, t)`
+         * so mouth openness (`0..1`) animates in lockstep with real spoken dialogue PCM energy.
+         */
+        fun buildLipSyncJson(
+            speechSamples: FloatArray,
+            turns: List<DialogueTurnInfo>,
+            durationSec: Int,
+            fps: Int,
+            sampleRate: Int = CartoonSfxSynthesizer.SAMPLE_RATE
+        ): String {
+            val totalFrames = (durationSec * fps).coerceAtLeast(fps)
+            val samplesPerFrame = (sampleRate / fps).coerceAtLeast(1)
+            val speakerIds = turns.map { it.speakerId }.distinct()
+
+            val amplitudes = ArrayList<Double>(totalFrames)
+            val speakerIndices = ArrayList<Int>(totalFrames)
+
+            for (f in 0 until totalFrames) {
+                val startSample = (f * samplesPerFrame).coerceIn(0, max(0, speechSamples.lastIndex))
+                val endSample = ((f + 1) * samplesPerFrame).coerceIn(startSample, speechSamples.size)
+                var sumSq = 0.0
+                val count = (endSample - startSample).coerceAtLeast(1)
+                for (s in startSample until endSample) {
+                    val v = speechSamples[s].toDouble()
+                    sumSq += v * v
+                }
+                val rms = sqrt(sumSq / count)
+                val mouth = (rms * 4.2).coerceIn(0.0, 1.0)
+                amplitudes.add((mouth * 100.0).roundToInt() / 100.0)
+
+                val tSec = f.toFloat() / fps.toFloat()
+                val activeTurn = turns.firstOrNull { tSec in it.startSec..it.endSec }
+                val spIdx = if (activeTurn != null) speakerIds.indexOf(activeTurn.speakerId) else -1
+                speakerIndices.add(spIdx)
+            }
+
+            return mapAdapter.toJson(
+                mapOf(
+                    "fps" to fps,
+                    "speakers" to speakerIds,
+                    "amp" to amplitudes,
+                    "spk" to speakerIndices
+                )
+            )
+        }
+    }
+}

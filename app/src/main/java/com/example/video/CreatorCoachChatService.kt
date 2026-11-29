@@ -78,9 +78,10 @@ class CreatorCoachChatService(
                         )
                     } else {
                         val mapped = ShortsVideoAnalyzer.mapHttpErrorToBn(resp.code, raw)
-                        lastFailure = CreatorChatOutcome.Failure(mapped)
+                        val failure = CreatorChatOutcome.Failure(mapped)
+                        lastFailure = failure
                         if (resp.code == 401 || resp.code == 403) {
-                            return@withContext lastFailure!!
+                            return@withContext failure
                         }
                     }
                 }
@@ -151,6 +152,7 @@ class CreatorCoachChatService(
                 Speak primarily in natural, clear Bengali unless the user requests English/Banglish. Output language preference for titles/scripts/captions: ${outputLanguage.promptInstruction}
                 Rules:
                 - Give practical, high-retention advice on 3-second hooks, scripts, editing pace, YouTube Shorts vs Facebook Reels vs TikTok captions, thumbnails, and algorithm growth.
+                - If the creator asks whether you can create 2D cartoon/animation videos, let them know they can tap the "২ডি কার্টুন" chip below (or tell you directly what scene, ratio like 9:16 / 16:9 / 1:1, and duration up to 3 minutes they want) and you will code and render a custom 2D animation + MP4 right here in chat.
                 - Note: YouTube has Title + Description + Hashtags, whereas TikTok and Facebook Reels only have a single Caption + Hashtags (never call TikTok/Facebook captions "Description").
                 - Formatting: Whenever writing descriptions, captions, or scripts, ALWAYS use clean paragraph breaks (blank lines between sections) and place hashtags on a separate bottom line separated cleanly by spaces (e.g. #shorts #bangla #viral), NEVER glued to prose.
                 - Keep replies focused, readable, and encouraging without markdown clutter (** or ###).

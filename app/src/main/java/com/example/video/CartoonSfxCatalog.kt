@@ -1,0 +1,270 @@
+package com.example.video
+
+enum class SfxCategory(val labelBn: String) {
+    COMEDY_MEME("মিম ও কমেডি"),
+    CARTOON_ACTION("কার্টুন অ্যাকশন"),
+    REACTION_DRAMA("রিঅ্যাকশন ও নাটকীয়"),
+    SCI_FI_GAME("গেম ও সাই-ফাই"),
+    AMBIENT_CROWD("হাততালি ও পরিবেশ")
+}
+
+enum class SfxSynthKind {
+    BOING,
+    BONK,
+    SLAP,
+    WHOOSH,
+    POP,
+    SLIDE_UP,
+    SLIDE_DOWN,
+    COIN,
+    BELL,
+    VINE_BOOM,
+    DUN_DUN_DUN,
+    DRUM_ROLL,
+    RIMSHOT,
+    LASER,
+    EXPLOSION,
+    SPARKLE,
+    GIGGLE,
+    SAD_HORN,
+    ALARM,
+    HEARTBEAT,
+    CRICKET,
+    APPLAUSE
+}
+
+data class SoundEffectPreset(
+    val id: String,
+    val nameBn: String,
+    val descriptionBn: String,
+    val category: SfxCategory,
+    val synthKind: SfxSynthKind,
+    val durationMs: Int,
+    val keywords: List<String>
+)
+
+data class OnlineSoundItem(
+    val id: String,
+    val title: String,
+    val sourceLabel: String,
+    val audioUrl: String,
+    val mimeType: String = "audio/ogg"
+)
+
+data class AttachedSoundCue(
+    val id: String,
+    val nameBn: String,
+    val atSec: Float? = null,
+    val pitchScale: Float = 1.0f,
+    val isOnline: Boolean = false,
+    val onlineAudioUrl: String? = null,
+    val presetId: String? = null
+)
+
+object CartoonSfxCatalog {
+    val presets: List<SoundEffectPreset> = listOf(
+        SoundEffectPreset(
+            id = "boing",
+            nameBn = "বয়িং (Boing)",
+            descriptionBn = "লাফ বা স্প্রিংয়ের মজার কার্টুন সাউন্ড",
+            category = SfxCategory.CARTOON_ACTION,
+            synthKind = SfxSynthKind.BOING,
+            durationMs = 520,
+            keywords = listOf("boing", "jump", "spring", "লাফ", "বয়িং")
+        ),
+        SoundEffectPreset(
+            id = "bonk",
+            nameBn = "বংক (Bonk)",
+            descriptionBn = "মাথায় মজার ধাক্কা বা কমেডি হিট",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.BONK,
+            durationMs = 340,
+            keywords = listOf("bonk", "hit", "knock", "বংক", "ধাক্কা", "বাড়ি")
+        ),
+        SoundEffectPreset(
+            id = "vine_boom",
+            nameBn = "ভাইন বুম (Meme Boom)",
+            descriptionBn = "অবাক হওয়া বা মিম টুইস্টের ভারী বেস",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.VINE_BOOM,
+            durationMs = 850,
+            keywords = listOf("boom", "vine", "meme", "shock", "বুম", "টুইস্ট", "মিম")
+        ),
+        SoundEffectPreset(
+            id = "dun_dun_dun",
+            nameBn = "ডান ডান ডান! (Suspense)",
+            descriptionBn = "নাটকীয় চমক বা সাসপেন্স",
+            category = SfxCategory.REACTION_DRAMA,
+            synthKind = SfxSynthKind.DUN_DUN_DUN,
+            durationMs = 1150,
+            keywords = listOf("suspense", "drama", "dun", "সাসপেন্স", "ভয়", "নাটক")
+        ),
+        SoundEffectPreset(
+            id = "sad_horn",
+            nameBn = "স্যাড হর্ন (Fail Trombone)",
+            descriptionBn = "মজার ভুল বা ব্যর্থতায় কমেডি হর্ন",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.SAD_HORN,
+            durationMs = 1350,
+            keywords = listOf("sad", "fail", "trombone", "wah", "ফেইল", "দুঃখ", "হর্ন")
+        ),
+        SoundEffectPreset(
+            id = "rimshot",
+            nameBn = "বা-ডুম-টিস (Joke Rimshot)",
+            descriptionBn = "জোকস বলার পর ড্রাম রিঅ্যাকশন",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.RIMSHOT,
+            durationMs = 780,
+            keywords = listOf("joke", "comedy", "drum", "rimshot", "জোক", "হাসি")
+        ),
+        SoundEffectPreset(
+            id = "pop",
+            nameBn = "পপ (Bubble Pop)",
+            descriptionBn = "টেক্সট, ইমোজি বা বাবল ভেসে ওঠার শব্দ",
+            category = SfxCategory.CARTOON_ACTION,
+            synthKind = SfxSynthKind.POP,
+            durationMs = 180,
+            keywords = listOf("pop", "bubble", "text", "পপ", "বাবল")
+        ),
+        SoundEffectPreset(
+            id = "whoosh",
+            nameBn = "হুশ (Fast Whoosh)",
+            descriptionBn = "দ্রুত এন্ট্রি বা দৃশ্য বদলের ঝড়ো হাওয়া",
+            category = SfxCategory.CARTOON_ACTION,
+            synthKind = SfxSynthKind.WHOOSH,
+            durationMs = 420,
+            keywords = listOf("whoosh", "swipe", "fast", "হুশ", "দৌড়", "বাতাস")
+        ),
+        SoundEffectPreset(
+            id = "slide_up",
+            nameBn = "স্লাইড আপ (Whistle Up)",
+            descriptionBn = "উপরে ওঠা বা চমকে যাওয়ার কার্টুন হুইসেল",
+            category = SfxCategory.CARTOON_ACTION,
+            synthKind = SfxSynthKind.SLIDE_UP,
+            durationMs = 480,
+            keywords = listOf("up", "whistle", "fly", "ওঠা", "হুইসেল")
+        ),
+        SoundEffectPreset(
+            id = "slide_down",
+            nameBn = "স্লাইড ডাউন (Fall Whistle)",
+            descriptionBn = "নিচে পড়ে যাওয়ার মজার হুইসেল",
+            category = SfxCategory.CARTOON_ACTION,
+            synthKind = SfxSynthKind.SLIDE_DOWN,
+            durationMs = 620,
+            keywords = listOf("fall", "drop", "down", "পড়া", "নিচে")
+        ),
+        SoundEffectPreset(
+            id = "slap",
+            nameBn = "চড় / থাপ্পড় (Cartoon Slap)",
+            descriptionBn = "স্ল্যাপস্টিক কার্টুন অ্যাকশন সাউন্ড",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.SLAP,
+            durationMs = 260,
+            keywords = listOf("slap", "smack", "whack", "থাপ্পড়", "চড়")
+        ),
+        SoundEffectPreset(
+            id = "coin",
+            nameBn = "কয়েন (Coin Ting)",
+            descriptionBn = "পয়েন্ট পাওয়া বা আইডিয়া আসার শব্দ",
+            category = SfxCategory.SCI_FI_GAME,
+            synthKind = SfxSynthKind.COIN,
+            durationMs = 450,
+            keywords = listOf("coin", "win", "score", "কয়েন", "পয়েন্ট")
+        ),
+        SoundEffectPreset(
+            id = "bell",
+            nameBn = "ডিং বেল (Idea Ding)",
+            descriptionBn = "হঠাৎ ভালো আইডিয়া বা নোটিফিকেশন বেল",
+            category = SfxCategory.REACTION_DRAMA,
+            synthKind = SfxSynthKind.BELL,
+            durationMs = 700,
+            keywords = listOf("ding", "bell", "idea", "বেল", "ঘণ্টা")
+        ),
+        SoundEffectPreset(
+            id = "drum_roll",
+            nameBn = "ড্রাম রোল (Suspense Build)",
+            descriptionBn = "অপেক্ষা বা রেজাল্ট ঘোষণার আগে ড্রাম",
+            category = SfxCategory.REACTION_DRAMA,
+            synthKind = SfxSynthKind.DRUM_ROLL,
+            durationMs = 1400,
+            keywords = listOf("drum", "roll", "wait", "ড্রাম")
+        ),
+        SoundEffectPreset(
+            id = "laser",
+            nameBn = "লেজার পিউ (Laser Pew)",
+            descriptionBn = "সাই-ফাই শট বা সুপারহিরো ইফেক্ট",
+            category = SfxCategory.SCI_FI_GAME,
+            synthKind = SfxSynthKind.LASER,
+            durationMs = 360,
+            keywords = listOf("laser", "scifi", "pew", "লেজার", "রকেট")
+        ),
+        SoundEffectPreset(
+            id = "explosion",
+            nameBn = "বিস্ফোরণ (Cartoon Boom)",
+            descriptionBn = "বড় বিস্ফোরণ বা ধামাকা ইফেক্ট",
+            category = SfxCategory.CARTOON_ACTION,
+            synthKind = SfxSynthKind.EXPLOSION,
+            durationMs = 1100,
+            keywords = listOf("explosion", "blast", "bang", "বিস্ফোরণ", "ধামাকা")
+        ),
+        SoundEffectPreset(
+            id = "sparkle",
+            nameBn = "জাদুর ঝলক (Magic Sparkle)",
+            descriptionBn = "রূপকথা, ম্যাজিক বা চমৎকার দৃশ্য",
+            category = SfxCategory.SCI_FI_GAME,
+            synthKind = SfxSynthKind.SPARKLE,
+            durationMs = 750,
+            keywords = listOf("magic", "sparkle", "fairy", "জাদু", "তারা")
+        ),
+        SoundEffectPreset(
+            id = "giggle",
+            nameBn = "খিলখিল হাসি (Cartoon Giggle)",
+            descriptionBn = "মজার কার্টুন লাফ বা চপল সুর",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.GIGGLE,
+            durationMs = 680,
+            keywords = listOf("laugh", "giggle", "happy", "হাসি", "মজা")
+        ),
+        SoundEffectPreset(
+            id = "alarm",
+            nameBn = "সতর্ক অ্যালার্ম (Alert)",
+            descriptionBn = "জরুরি অ্যালার্ট বা চমকে যাওয়ার সাইরেন",
+            category = SfxCategory.REACTION_DRAMA,
+            synthKind = SfxSynthKind.ALARM,
+            durationMs = 900,
+            keywords = listOf("alarm", "siren", "warning", "অ্যালার্ম", "সাইরেন")
+        ),
+        SoundEffectPreset(
+            id = "heartbeat",
+            nameBn = "বুক ধুকপুক (Heartbeat)",
+            descriptionBn = "উত্তেজনা বা ভয়ের দৃশ্যে হার্টবিট",
+            category = SfxCategory.REACTION_DRAMA,
+            synthKind = SfxSynthKind.HEARTBEAT,
+            durationMs = 1100,
+            keywords = listOf("heart", "tension", "fear", "হার্টবিট", "ভয়")
+        ),
+        SoundEffectPreset(
+            id = "cricket",
+            nameBn = "নীরব ঝিঁঝিঁ পোকা (Awkward Cricket)",
+            descriptionBn = "খালি জোক বা অদ্ভুত নীরবতার কমেডি",
+            category = SfxCategory.AMBIENT_CROWD,
+            synthKind = SfxSynthKind.CRICKET,
+            durationMs = 1200,
+            keywords = listOf("cricket", "awkward", "silence", "ঝিঁঝিঁ", "চুপ")
+        ),
+        SoundEffectPreset(
+            id = "applause",
+            nameBn = "হাততালি ও উল্লাস (Applause)",
+            descriptionBn = "দারুণ পারফরম্যান্স বা জয়ের পর করতালি",
+            category = SfxCategory.AMBIENT_CROWD,
+            synthKind = SfxSynthKind.APPLAUSE,
+            durationMs = 1500,
+            keywords = listOf("applause", "clap", "cheer", "হাততালি", "করতালি")
+        )
+    )
+
+    fun findById(id: String?): SoundEffectPreset =
+        presets.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: presets.first()
+
+    fun validIdsCsv(): String = presets.joinToString(", ") { it.id }
+}
