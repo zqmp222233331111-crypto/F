@@ -91,7 +91,7 @@ class LiveWebSearchService(
                     GeminiModelResolver.markWorking(modelId)
                     return parsed
                 }
-                if (code != 404) return null
+                if (code == 401 || code == 403) return null
             }
             val discovered = GeminiModelResolver.discoverActiveFlashModel(httpClient, apiKey)
             if (!discovered.isNullOrBlank() && discovered !in tried) {

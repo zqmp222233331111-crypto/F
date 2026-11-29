@@ -823,5 +823,42 @@ class AyeshaCoreTests {
         assertTrue(html.contains("window.__AYESHA_LIPSYNC__"))
         assertTrue(html.contains("function getSpeakerSpeech(speakerId, t)"))
         assertTrue(html.contains("function drawCartoonMouth(c, x, y, r, mouthOpen)"))
+        assertTrue(html.contains("window.onerror"))
+        assertTrue(html.contains("window.__ayeshaStart"))
+    }
+
+    @Test
+    fun `trend radar service rotates models and falls back gracefully when search grounding hits 429 quota`() = runTest {
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val url = chain.request().url.toString()
+                val bodyBuffer = okio.Buffer()
+                chain.request().body?.writeTo(bodyBuffer)
+                val reqStr = bodyBuffer.readUtf8()
+                val (code, respBody) = when {
+                    url.endsWith("/models") -> 200 to "{\"models\":[{\"name\":\"models/gemini-2.5-flash\",\"supportedGenerationMethods\":[\"generateContent\"]}]}"
+                    reqStr.contains("googleSearch") -> 429 to "{\"error\":{\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"Search quota reached\"}}"
+                    else -> 200 to "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"trendSummaryBn\\\":\\\"বাংলাদেশে ২ডি কার্টুন খুব চলছে।\\\",\\\"bestTimingBn\\\":\\\"সন্ধ্যা ৭টা\\\",\\\"ideas\\\":[{\\\"topicTitleBn\\\":\\\"মজার বিড়াল\\\",\\\"platformFit\\\":\\\"সব প্ল্যাটফর্ম\\\",\\\"hookIdeaBn\\\":\\\"প্রথম সেকেন্ডে টুইস্ট\\\",\\\"whyTrendingBn\\\":\\\"শেয়ার বেশি\\\",\\\"competitionLevelBn\\\":\\\"কম\\\",\\\"viralTags\\\":[\\\"#shorts\\\"]}]}\"}]}}]}"
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("Test")
+                    .body(respBody.toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val outcome = TrendRadarService(mockClient).fetchTrends(
+            apiKey = "test-key",
+            nicheQuery = "২ডি কার্টুন",
+            region = TrendRegion.BANGLADESH,
+            platformFilter = TrendPlatformFilter.ALL
+        )
+        assertTrue(outcome is com.example.video.TrendRadarOutcome.Success)
+        val ok = outcome as com.example.video.TrendRadarOutcome.Success
+        assertEquals(1, ok.result.ideas.size)
+        assertEquals("মজার বিড়াল", ok.result.ideas.first().topicTitleBn)
     }
 }

@@ -482,7 +482,8 @@ class Cartoon2dGeneratorService(
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    width: 100%; height: 100%;
+    width: 100vw; height: 100vh;
+    margin: 0; padding: 0;
     background: #090b16;
     overflow: hidden;
     display: flex;
@@ -501,7 +502,6 @@ class Cartoon2dGeneratorService(
 <body>
 <canvas id="stage" width="$w" height="$h"></canvas>
 <script>
-(function() {
   var canvas = document.getElementById('stage');
   var ctx = canvas.getContext('2d');
   var W = $w;
@@ -509,6 +509,15 @@ class Cartoon2dGeneratorService(
   var DURATION = $safeDuration;
   var LIPSYNC = $safeLipSync;
   window.__AYESHA_LIPSYNC__ = LIPSYNC;
+  window.__ayeshaCompileError = null;
+  window.__ayeshaLastErr = null;
+
+  window.onerror = function(msg) {
+    if (!window.__ayeshaCompileError) {
+      window.__ayeshaCompileError = String(msg || 'Script error');
+    }
+    return false;
+  };
 
   if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
     CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r) {
@@ -634,67 +643,74 @@ class Cartoon2dGeneratorService(
     c.restore();
   }
 
-  window.__ayeshaCompileError = null;
-  window.__ayeshaLastErr = null;
+  (function() {
+    var paused = false;
+    var currentT = 0;
+    var lastTs = null;
+    var rafRunning = false;
 
-  try {
-$safeJs
-  } catch (compileErr) {
-    window.__ayeshaCompileError = String(compileErr);
-  }
-
-  function renderSafe(sec) {
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#090b16';
-    ctx.fillRect(0, 0, W, H);
-    try {
-      if (typeof renderFrame === 'function') {
-        renderFrame(ctx, W, H, clamp(sec, 0, DURATION), DURATION);
-      } else {
-        throw new Error('renderFrame not defined');
-      }
-    } catch (err) {
-      window.__ayeshaLastErr = String(err);
-      ctx.fillStyle = '#1e1b4b';
+    function renderSafe(sec) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#090b16';
       ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 22px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Animation Error', W / 2, H / 2);
+      try {
+        if (window.__ayeshaCompileError) {
+          throw new Error(window.__ayeshaCompileError);
+        }
+        if (typeof renderFrame === 'function') {
+          renderFrame(ctx, W, H, clamp(sec, 0, DURATION), DURATION);
+        } else {
+          throw new Error('renderFrame not defined');
+        }
+      } catch (err) {
+        window.__ayeshaLastErr = String(err);
+        ctx.fillStyle = '#1e1b4b';
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 20px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Animation Error', W / 2, H / 2 - 12);
+        ctx.font = '14px sans-serif';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText(String(err).slice(0, 48), W / 2, H / 2 + 16);
+      }
+      ctx.restore();
     }
-    ctx.restore();
-  }
 
-  var paused = false;
-  var currentT = 0;
-  var lastTs = null;
+    function tick(ts) {
+      if (lastTs === null) lastTs = ts;
+      var dt = (ts - lastTs) / 1000.0;
+      lastTs = ts;
+      if (!paused) {
+        currentT = (currentT + Math.min(dt, 0.1)) % DURATION;
+        renderSafe(currentT);
+      }
+      requestAnimationFrame(tick);
+    }
 
-  function tick(ts) {
-    if (lastTs === null) lastTs = ts;
-    var dt = (ts - lastTs) / 1000.0;
-    lastTs = ts;
-    if (!paused) {
-      currentT = (currentT + Math.min(dt, 0.1)) % DURATION;
+    window.__ayeshaSetPaused = function(p) { paused = !!p; if (!paused) lastTs = null; };
+    window.__ayeshaSeek = function(sec) { currentT = clamp(sec, 0, DURATION); renderSafe(currentT); };
+    window.__ayeshaRenderAt = function(sec) {
+      paused = true;
+      currentT = clamp(sec, 0, DURATION);
       renderSafe(currentT);
-    }
-    requestAnimationFrame(tick);
-  }
-
-  window.__ayeshaSetPaused = function(p) { paused = !!p; if (!paused) lastTs = null; };
-  window.__ayeshaSeek = function(sec) { currentT = clamp(sec, 0, DURATION); renderSafe(currentT); };
-  window.__ayeshaRenderAt = function(sec) {
-    paused = true;
-    currentT = clamp(sec, 0, DURATION);
-    renderSafe(currentT);
-    return canvas.toDataURL('image/jpeg', 0.92);
-  };
-
-  renderSafe(0);
-  if (!window.__AYESHA_EXPORT_ONLY__) {
-    requestAnimationFrame(tick);
-  }
-})();
+      return canvas.toDataURL('image/jpeg', 0.92);
+    };
+    window.__ayeshaStart = function() {
+      renderSafe(0);
+      if (!window.__AYESHA_EXPORT_ONLY__ && !rafRunning) {
+        rafRunning = true;
+        requestAnimationFrame(tick);
+      }
+    };
+  })();
+</script>
+<script>
+$safeJs
+</script>
+<script>
+if (window.__ayeshaStart) window.__ayeshaStart();
 </script>
 </body>
 </html>

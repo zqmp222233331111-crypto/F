@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -19,6 +20,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -38,7 +40,8 @@ sealed class CartoonMp4ExportOutcome {
 /**
  * Renders a generated HTML5 Canvas 2D cartoon frame-by-frame at deterministic timestamps
  * using an isolated offscreen WebView, encodes video (H.264) + optional dialogue/SFX audio (AAC)
- * via MediaCodec + MediaMuxer, and saves the resulting MP4 to Movies/Ayesha via MediaStore.
+ * via MediaCodec + MediaMuxer, finalizes the MP4 container (moov atom) BEFORE copying to Gallery,
+ * and saves the resulting MP4 to Movies/Ayesha via MediaStore.
  */
 class CartoonMp4Exporter {
 
@@ -57,9 +60,10 @@ class CartoonMp4Exporter {
         val frameDurationUs = 1_000_000L / fps
 
         val pcmFile = artifact.audioMeta?.pcmFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() >= 4 }
-        val pcmBytes = pcmFile?.let { runCatching { it.readBytes() }.getOrNull() }
-        val hasAudioTrack = pcmBytes != null && pcmBytes.size >= 4
-        val sampleRate = artifact.audioMeta?.sampleRateHz ?: CartoonSfxSynthesizer.SAMPLE_RATE
+        val rawPcmBytes = pcmFile?.let { runCatching { it.readBytes() }.getOrNull() }
+        var hasAudioTrack = rawPcmBytes != null && rawPcmBytes.size >= 4
+        var sampleRate = artifact.audioMeta?.sampleRateHz ?: CartoonSfxSynthesizer.SAMPLE_RATE
+        var pcmBytes = rawPcmBytes
 
         val tempFile = File(appContext.cacheDir, "ayesha_2d_${System.currentTimeMillis()}.mp4")
         var webView: WebView? = null
@@ -74,13 +78,35 @@ class CartoonMp4Exporter {
             val readyWebView = createAndLoadWebView(appContext, artifact.htmlDocument, width, height)
             webView = readyWebView
 
-            val compileErr = evaluateJs(readyWebView, "window.__ayeshaCompileError || ''")
-                .trim('"')
-            if (compileErr.isNotBlank() && compileErr != "null") {
-                return CartoonMp4ExportOutcome.Failure(
-                    "অ্যানিমেশন কোডে ত্রুটি পাওয়া গেছে: ${compileErr.take(90)}"
-                )
+            // Wait briefly for inline scripts and verify canvas renderFrame is ready
+            var renderReady = false
+            for (attempt in 0 until 8) {
+                val err = evaluateJs(readyWebView, "window.__ayeshaCompileError || ''").trim('"')
+                if (err.isNotBlank() && err != "null") {
+                    return CartoonMp4ExportOutcome.Failure(
+                        "অ্যানিমেশন কোডে ত্রুটি পাওয়া গেছে: ${err.take(90)}"
+                    )
+                }
+                val hasFn = evaluateJs(readyWebView, "(typeof renderFrame === 'function' && typeof window.__ayeshaRenderAt === 'function')")
+                if (hasFn.equals("true", ignoreCase = true)) {
+                    renderReady = true
+                    break
+                }
+                delay(80L)
             }
+            if (!renderReady) {
+                return CartoonMp4ExportOutcome.Failure("২ডি ক্যানভাস প্রস্তুত হতে পারেনি। নতুন করে কার্টুনটি তৈরি করে আবার চেষ্টা করুন।")
+            }
+
+            // Verify frame 0 produces real bitmap bytes before opening MediaCodec/MediaMuxer
+            val testUrl = evaluateJs(readyWebView, "window.__ayeshaRenderAt(0)")
+            val testB64 = extractBase64Payload(testUrl)
+            val testBmp = testB64?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }
+                ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            if (testBmp == null) {
+                return CartoonMp4ExportOutcome.Failure("২ডি দৃশ্যটি ছবিতে রূপান্তর করা যায়নি।")
+            }
+            testBmp.recycle()
 
             onProgress(0.06f, "MP4 এনকোডার চালু হচ্ছে (${width}×${height})...")
             val vFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
@@ -88,6 +114,7 @@ class CartoonMp4Exporter {
                 setInteger(MediaFormat.KEY_BIT_RATE, computeTargetBitrate(width, height))
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             }
             val vEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             videoCodec = vEncoder
@@ -97,17 +124,16 @@ class CartoonMp4Exporter {
             vEncoder.start()
 
             var aEncoder: MediaCodec? = null
-            if (hasAudioTrack) {
-                val aFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
-                    setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
-                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
+            if (hasAudioTrack && pcmBytes != null) {
+                val configured = configureAacEncoder(sampleRate, pcmBytes)
+                if (configured != null) {
+                    aEncoder = configured.first
+                    audioCodec = configured.first
+                    sampleRate = configured.second
+                    pcmBytes = configured.third
+                } else {
+                    hasAudioTrack = false
                 }
-                val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-                audioCodec = enc
-                aEncoder = enc
-                enc.configure(aFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                enc.start()
             }
 
             val mediaMuxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -118,6 +144,8 @@ class CartoonMp4Exporter {
             var videoTrackIndex = -1
             var audioTrackIndex = -1
             var encodedVideoFrameIndex = 0L
+            var renderedFramesCount = 0
+            val destRect = Rect(0, 0, width, height)
 
             val pendingVideo = ArrayDeque<QueuedPacket>()
             val pendingAudio = ArrayDeque<QueuedPacket>()
@@ -146,7 +174,7 @@ class CartoonMp4Exporter {
                     val outIdx = vEncoder.dequeueOutputBuffer(vBufferInfo, timeoutUs)
                     when {
                         outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                            if (!endOfStream || ++eosTry > 250) break
+                            if (!endOfStream || ++eosTry > 300) break
                         }
                         outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             if (videoTrackIndex < 0) {
@@ -192,7 +220,8 @@ class CartoonMp4Exporter {
                 val enc = aEncoder ?: return
                 val rawAudio = pcmBytes ?: return
                 var guard = 0
-                while (!audioEosReached && guard++ < (if (flushAll) 1500 else 6)) {
+                val maxLoops = if (flushAll) 30_000 else 8
+                while (!audioEosReached && guard++ < maxLoops) {
                     if (!audioEosSent) {
                         val inIdx = enc.dequeueInputBuffer(2_000L)
                         if (inIdx >= 0) {
@@ -263,6 +292,7 @@ class CartoonMp4Exporter {
             }
 
             withContext(Dispatchers.Default) {
+                pumpAudioStep(flushAll = false)
                 for (frameIdx in 0 until totalFrames) {
                     ensureActive()
                     val tSec = frameIdx.toDouble() / fps.toDouble()
@@ -272,10 +302,11 @@ class CartoonMp4Exporter {
                         val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
                         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                         if (bmp != null) {
+                            renderedFramesCount++
                             try {
                                 val canvas = surface.lockCanvas(null)
                                 try {
-                                    canvas.drawBitmap(bmp, 0f, 0f, null)
+                                    canvas.drawBitmap(bmp, null, destRect, null)
                                 } finally {
                                     surface.unlockCanvasAndPost(canvas)
                                 }
@@ -299,9 +330,34 @@ class CartoonMp4Exporter {
                 maybeStartMuxerAndFlush()
             }
 
-            onProgress(0.95f, "গ্যালারিতে MP4 সেভ করা হচ্ছে...")
+            // CRITICAL: Stop and finalize MediaMuxer BEFORE copying tempFile to MediaStore,
+            // otherwise the MP4 moov atom is missing and Samsung Gallery / players show a broken file!
+            runCatching { vEncoder.stop() }
+            runCatching { vEncoder.release() }
+            videoCodec = null
+
+            runCatching { aEncoder?.stop() }
+            runCatching { aEncoder?.release() }
+            audioCodec = null
+
+            runCatching { surface.release() }
+            inputSurface = null
+
+            val wasMuxerStarted = muxerStarted
+            if (wasMuxerStarted) {
+                mediaMuxer.stop()
+                muxerStarted = false
+            }
+            mediaMuxer.release()
+            muxer = null
+
+            if (!wasMuxerStarted || renderedFramesCount == 0 || encodedVideoFrameIndex == 0L || tempFile.length() < 2048L) {
+                return CartoonMp4ExportOutcome.Failure("ভিডিও ফ্রেম এনকোড সম্পন্ন হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।")
+            }
+
+            onProgress(0.96f, "গ্যালারিতে MP4 সেভ করা হচ্ছে...")
             val saved = withContext(Dispatchers.IO) {
-                saveMp4ToMediaStore(appContext, tempFile, artifact.titleBn)
+                saveMp4ToMediaStore(appContext, tempFile, artifact.titleBn, artifact.durationSec * 1000L)
             }
             return if (saved != null) {
                 onProgress(1f, "সম্পন্ন!")
@@ -340,6 +396,49 @@ class CartoonMp4Exporter {
         }
     }
 
+    private fun configureAacEncoder(sampleRate: Int, pcmBytes: ByteArray): Triple<MediaCodec, Int, ByteArray>? {
+        val candidates = if (sampleRate == 44_100) listOf(44_100) else listOf(sampleRate, 44_100)
+        for (rate in candidates) {
+            var enc: MediaCodec? = null
+            try {
+                val adaptedBytes = if (rate == sampleRate) {
+                    pcmBytes
+                } else {
+                    val srcShorts = CartoonSfxSynthesizer.bytesLeToShorts(pcmBytes)
+                    val resampled = resamplePcm(srcShorts, sampleRate, rate)
+                    CartoonSfxSynthesizer.shortsToBytesLe(resampled)
+                }
+                val aFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, 1).apply {
+                    setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
+                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
+                }
+                enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                enc.configure(aFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                enc.start()
+                return Triple(enc, rate, adaptedBytes)
+            } catch (_: Exception) {
+                runCatching { enc?.release() }
+            }
+        }
+        return null
+    }
+
+    private fun resamplePcm(input: ShortArray, srcRate: Int, dstRate: Int): ShortArray {
+        if (input.isEmpty() || srcRate <= 0 || srcRate == dstRate) return input
+        val ratio = srcRate.toDouble() / dstRate.toDouble()
+        val outLen = (input.size / ratio).toInt().coerceAtLeast(1)
+        val out = ShortArray(outLen)
+        for (i in 0 until outLen) {
+            val pos = i * ratio
+            val i0 = pos.toInt().coerceIn(0, input.lastIndex)
+            val i1 = (i0 + 1).coerceIn(0, input.lastIndex)
+            val frac = pos - i0
+            out[i] = (input[i0] * (1.0 - frac) + input[i1] * frac).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun createAndLoadWebView(
         context: Context,
@@ -349,9 +448,11 @@ class CartoonMp4Exporter {
     ): WebView = withTimeout(12_000L) {
         withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
+                val baseUrl = "https://ayesha.local/"
                 val wv = WebView(context).apply {
                     visibility = View.INVISIBLE
                     settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = false
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     settings.cacheMode = WebSettings.LOAD_NO_CACHE
@@ -381,7 +482,7 @@ class CartoonMp4Exporter {
                     wv.stopLoading()
                     wv.destroy()
                 }
-                wv.loadDataWithBaseURL(null, htmlDocument, "text/html", "utf-8", null)
+                wv.loadDataWithBaseURL(baseUrl, htmlDocument, "text/html", "utf-8", baseUrl)
             }
         }
     }
@@ -419,12 +520,13 @@ class CartoonMp4Exporter {
     private fun saveMp4ToMediaStore(
         context: Context,
         sourceFile: File,
-        titleBn: String
+        titleBn: String,
+        durationMs: Long
     ): Pair<String, String>? {
         if (!sourceFile.exists() || sourceFile.length() == 0L) return null
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val safePrefix = titleBn
-            .replace(Regex("""[^\p{L}\p{N}_-]+"""), "_")
+            .replace(Regex("""[^\p{L}\p{M}\p{N}_-]+"""), "_")
             .trim('_')
             .take(24)
             .ifBlank { "Ayesha_2D" }
@@ -433,6 +535,7 @@ class CartoonMp4Exporter {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.DURATION, durationMs.coerceAtLeast(1000L))
             put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Ayesha")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }

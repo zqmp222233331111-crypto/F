@@ -43,12 +43,11 @@ class TrendRadarService(
         }
 
         val effectiveNiche = nicheQuery.trim().ifBlank { "শর্ট ভিডিও ভাইরাল কনটেন্ট" }
-        val payload = buildTrendRequestJson(effectiveNiche, region, platformFilter)
 
-        fun tryModel(modelId: String): Pair<Int, String> {
+        fun tryModel(modelId: String, payloadJson: String): Pair<Int, String> {
             val req = Request.Builder()
                 .url(GeminiModelResolver.endpointFor(modelId))
-                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
                 .addHeader("x-goog-api-key", trimmedKey)
                 .build()
             return httpClient.newCall(req).execute().use { resp ->
@@ -56,47 +55,58 @@ class TrendRadarService(
             }
         }
 
-        return@withContext try {
+        suspend fun runPass(includeGoogleSearch: Boolean): TrendRadarOutcome {
+            val payload = buildTrendRequestJson(effectiveNiche, region, platformFilter, includeGoogleSearch)
             val tried = linkedSetOf<String>()
+            val queue = GeminiModelResolver.fastVideoCandidateModels().toMutableList()
+            var discovered = false
             var lastCode = 0
             var lastRaw = ""
 
-            for (modelId in GeminiModelResolver.candidateModels()) {
-                tried.add(modelId)
-                val (code, raw) = tryModel(modelId)
+            while (queue.isNotEmpty()) {
+                val modelId = queue.removeAt(0)
+                if (!tried.add(modelId)) continue
+
+                val (code, raw) = tryModel(modelId, payload)
                 lastCode = code
                 lastRaw = raw
                 if (code in 200..299) {
                     GeminiModelResolver.markWorking(modelId)
                     val parsed = parseTrendResponse(raw, effectiveNiche, region, platformFilter)
-                    return@withContext if (parsed != null) {
-                        TrendRadarOutcome.Success(parsed)
-                    } else {
-                        TrendRadarOutcome.Failure("ট্রেন্ডের তথ্য সঠিকভাবে পড়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।")
+                    if (parsed != null) {
+                        val enriched = if (!includeGoogleSearch && parsed.sources.isEmpty()) {
+                            parsed.copy(sources = listOf("ক্রিয়েটার ট্রেন্ড বিশ্লেষণ (লাইভ সার্চ কোটা সাময়িক পূর্ণ)"))
+                        } else {
+                            parsed
+                        }
+                        return TrendRadarOutcome.Success(enriched)
                     }
+                    continue
                 }
-                if (code != 404) {
-                    return@withContext TrendRadarOutcome.Failure(ShortsVideoAnalyzer.mapHttpErrorToBn(code, raw))
-                }
-            }
 
-            val discovered = GeminiModelResolver.discoverActiveFlashModel(httpClient, trimmedKey)
-            if (!discovered.isNullOrBlank() && discovered !in tried) {
-                val (code, raw) = tryModel(discovered)
-                lastCode = code
-                lastRaw = raw
-                if (code in 200..299) {
-                    GeminiModelResolver.markWorking(discovered)
-                    val parsed = parseTrendResponse(raw, effectiveNiche, region, platformFilter)
-                    return@withContext if (parsed != null) {
-                        TrendRadarOutcome.Success(parsed)
-                    } else {
-                        TrendRadarOutcome.Failure("ট্রেন্ডের তথ্য সঠিকভাবে পড়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।")
+                // Immediate stop only on invalid/unauthorized key
+                if (code == 401 || code == 403) {
+                    return TrendRadarOutcome.Failure(ShortsVideoAnalyzer.mapHttpErrorToBn(code, raw))
+                }
+                if ((code == 404 || code == 429) && !discovered) {
+                    discovered = true
+                    GeminiModelResolver.discoverActiveFlashModel(httpClient, trimmedKey)?.let { found ->
+                        if (found !in tried) queue.add(found)
                     }
                 }
             }
+            return TrendRadarOutcome.Failure(ShortsVideoAnalyzer.mapHttpErrorToBn(lastCode, lastRaw))
+        }
 
-            TrendRadarOutcome.Failure(ShortsVideoAnalyzer.mapHttpErrorToBn(lastCode, lastRaw))
+        return@withContext try {
+            val searchPass = runPass(includeGoogleSearch = true)
+            if (searchPass is TrendRadarOutcome.Success) {
+                searchPass
+            } else {
+                // Free-tier Google Search Grounding often hits strict daily/minute 429 quota while standard Flash still succeeds
+                val fallbackPass = runPass(includeGoogleSearch = false)
+                if (fallbackPass is TrendRadarOutcome.Success) fallbackPass else searchPass
+            }
         } catch (_: UnknownHostException) {
             TrendRadarOutcome.Failure("ইন্টারনেট সংযোগ নেই। ইন্টারনেট চালু করে আবার চেষ্টা করুন।")
         } catch (_: SocketTimeoutException) {
@@ -158,14 +168,20 @@ class TrendRadarService(
         fun buildTrendRequestJson(
             nicheQuery: String,
             region: TrendRegion,
-            platformFilter: TrendPlatformFilter
+            platformFilter: TrendPlatformFilter,
+            includeGoogleSearch: Boolean = true
         ): String {
             val platformText = when (platformFilter) {
                 TrendPlatformFilter.ALL -> "YouTube Shorts, Facebook Reels, and TikTok"
                 else -> platformFilter.labelBn
             }
+            val searchLine = if (includeGoogleSearch) {
+                "Use live Google Search right now to find the latest viral video trends, hooks, formats, and search topics for:"
+            } else {
+                "Provide high-performing, current viral video trends, hooks, formats, and content angles for:"
+            }
             val prompt = """
-                Use live Google Search right now to find the latest viral video trends, hooks, formats, and search topics for:
+                $searchLine
                 - Creator Niche / Topic: "$nicheQuery"
                 - Target Audience Region: ${region.promptHint}
                 - Target Platform(s): $platformText
@@ -188,18 +204,20 @@ class TrendRadarService(
                 Include 4 diverse, practical, up-to-date ideas in the "ideas" array. All explanations must be natural Bengali.
             """.trimIndent()
 
-            val root = mapOf(
+            val root = mutableMapOf<String, Any?>(
                 "contents" to listOf(
                     mapOf(
                         "role" to "user",
                         "parts" to listOf(mapOf("text" to prompt))
                     )
                 ),
-                "tools" to listOf(mapOf("googleSearch" to emptyMap<String, Any>())),
                 "generationConfig" to mapOf(
                     "temperature" to 0.4
                 )
             )
+            if (includeGoogleSearch) {
+                root["tools"] = listOf(mapOf("googleSearch" to emptyMap<String, Any>()))
+            }
             return mapAdapter.toJson(root)
         }
 

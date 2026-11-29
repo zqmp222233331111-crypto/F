@@ -6,6 +6,8 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.net.Uri
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -529,11 +531,17 @@ private fun CartoonWebViewStage(
     onWebViewReady: (WebView) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val baseUrl = "https://ayesha.local/"
     AndroidView(
         factory = { ctx ->
             WebView(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
                 setBackgroundColor(android.graphics.Color.parseColor("#090B16"))
                 settings.javaScriptEnabled = true
+                settings.domStorageEnabled = false
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 settings.cacheMode = WebSettings.LOAD_NO_CACHE
@@ -541,6 +549,7 @@ private fun CartoonWebViewStage(
                 settings.loadWithOverviewMode = false
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
+                webChromeClient = WebChromeClient()
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         view: WebView?,
@@ -548,14 +557,14 @@ private fun CartoonWebViewStage(
                     ): Boolean = true
                 }
                 tag = artifact.id
-                loadDataWithBaseURL(null, artifact.htmlDocument, "text/html", "utf-8", null)
+                loadDataWithBaseURL(baseUrl, artifact.htmlDocument, "text/html", "utf-8", baseUrl)
                 onWebViewReady(this)
             }
         },
         update = { webView ->
             if (webView.tag != artifact.id) {
                 webView.tag = artifact.id
-                webView.loadDataWithBaseURL(null, artifact.htmlDocument, "text/html", "utf-8", null)
+                webView.loadDataWithBaseURL(baseUrl, artifact.htmlDocument, "text/html", "utf-8", baseUrl)
             }
             onWebViewReady(webView)
         },

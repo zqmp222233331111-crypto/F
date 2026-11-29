@@ -613,7 +613,7 @@ class Media3VideoEditor(
 
     private fun saveMp4ToGallery(context: Context, src: File, titleBn: String): Pair<String, String>? {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val safePrefix = titleBn.replace(Regex("""[^\p{L}\p{N}_-]+"""), "_").trim('_').take(22)
+        val safePrefix = titleBn.replace(Regex("""[^\p{L}\p{M}\p{N}_-]+"""), "_").trim('_').take(22)
             .ifBlank { "Ayesha_Edit" }
         val fileName = "${safePrefix}_$stamp.mp4"
 
