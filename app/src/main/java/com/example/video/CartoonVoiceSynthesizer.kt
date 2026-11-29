@@ -40,7 +40,8 @@ data class DialogueLineSpec(
     val speakerNameBn: String,
     val text: String,
     val voicePresetId: String,
-    val pauseAfterMs: Int = 280
+    val pauseAfterMs: Int = 280,
+    val targetStartSec: Float? = null
 )
 
 data class SfxCueSpec(
@@ -119,10 +120,15 @@ object CartoonVoiceCatalog {
         presets.joinToString(", ") { "${it.id} (${it.labelBn})" }
 }
 
+data class SynthesizedDialogueStems(
+    val placedTurns: List<Pair<DialogueTurnInfo, ShortArray>>,
+    val effectiveDurationSec: Int
+)
+
 /**
  * Synthesizes expressive multi-character Bengali/English cartoon dialogue via Gemini Live audio,
- * mixes procedural & online meme SFX + optional creator voice clips into a single 24kHz PCM buffer,
- * and computes exact 24fps RMS speech + active speakerId data for frame-accurate mouth lip-sync.
+ * mixes procedural & online meme SFX + optional creator voice clips with speech-aware ducking,
+ * and computes frame-accurate 24fps envelope + viseme lip-sync data.
  */
 class CartoonVoiceSynthesizer(
     private val memeSoundSearchService: MemeSoundSearchService = MemeSoundSearchService(),
@@ -131,20 +137,15 @@ class CartoonVoiceSynthesizer(
         .readTimeout(35, TimeUnit.SECONDS)
         .build()
 ) {
-    suspend fun buildAudioTrack(
-        context: Context,
+    suspend fun synthesizeDialogueStems(
         apiKey: String,
         targetDurationSec: Int,
-        fps: Int,
         dialogueLines: List<DialogueLineSpec>,
-        sfxCues: List<SfxCueSpec>,
-        attachedSfxCues: List<AttachedSoundCue>,
         recordedVoiceClip: RecordedVoiceClip?
-    ): SynthesizedCartoonAudioResult? = withContext(Dispatchers.IO) {
+    ): SynthesizedDialogueStems = withContext(Dispatchers.IO) {
         val sampleRate = CartoonSfxSynthesizer.SAMPLE_RATE
         val placedDialogueTurns = mutableListOf<Pair<DialogueTurnInfo, ShortArray>>()
 
-        // 1. Synthesize AI character dialogue lines OR use user's recorded mic clip
         if (recordedVoiceClip != null && File(recordedVoiceClip.pcmFilePath).exists()) {
             val rawMic = CartoonSfxSynthesizer.bytesLeToShorts(File(recordedVoiceClip.pcmFilePath).readBytes())
             val speakerId = dialogueLines.firstOrNull()?.speakerId ?: "char1"
@@ -173,7 +174,11 @@ class CartoonVoiceSynthesizer(
                     samples = VoiceClipRecorder.applyOlaPitchShift(samples, preset.pitchShift)
                 }
                 val durSec = samples.size.toFloat() / sampleRate.toFloat()
-                val startSec = cursorSec
+                val startSec = resolveDialogueStartSec(
+                    cursorSec = cursorSec,
+                    targetStartSec = line.targetStartSec,
+                    targetDurationSec = targetDurationSec
+                )
                 val endSec = startSec + durSec
                 placedDialogueTurns += DialogueTurnInfo(
                     speakerId = line.speakerId,
@@ -186,6 +191,27 @@ class CartoonVoiceSynthesizer(
                 cursorSec = endSec + (line.pauseAfterMs.coerceIn(120, 1200) / 1000f)
             }
         }
+
+        val latestSpeechEnd = placedDialogueTurns.maxOfOrNull { it.first.endSec } ?: 0f
+        val effectiveDurationSec = max(targetDurationSec, kotlin.math.ceil(latestSpeechEnd + 0.6f).toInt())
+            .coerceIn(CartoonVideoSpecResolver.MIN_DURATION_SEC, CartoonVideoSpecResolver.MAX_DURATION_SEC)
+
+        SynthesizedDialogueStems(
+            placedTurns = placedDialogueTurns,
+            effectiveDurationSec = effectiveDurationSec
+        )
+    }
+
+    suspend fun mixMasterAudioTrack(
+        context: Context,
+        targetDurationSec: Int,
+        fps: Int,
+        dialogueStems: SynthesizedDialogueStems,
+        sfxCues: List<SfxCueSpec>,
+        attachedSfxCues: List<AttachedSoundCue>
+    ): SynthesizedCartoonAudioResult? = withContext(Dispatchers.IO) {
+        val sampleRate = CartoonSfxSynthesizer.SAMPLE_RATE
+        val placedDialogueTurns = dialogueStems.placedTurns
 
         val combinedSfx = (sfxCues + attachedSfxCues.mapIndexed { idx, cue ->
             SfxCueSpec(
@@ -201,35 +227,35 @@ class CartoonVoiceSynthesizer(
             return@withContext null
         }
 
-        // Compute effective video duration (expand slightly if spoken dialogue exceeds user's initial duration, capped at 180s)
-        val latestSpeechEnd = placedDialogueTurns.maxOfOrNull { it.first.endSec } ?: 0f
-        val effectiveDurationSec = max(targetDurationSec, kotlin.math.ceil(latestSpeechEnd + 0.6f).toInt())
+        val effectiveDurationSec = max(targetDurationSec, dialogueStems.effectiveDurationSec)
             .coerceIn(CartoonVideoSpecResolver.MIN_DURATION_SEC, CartoonVideoSpecResolver.MAX_DURATION_SEC)
 
         val totalSamples = effectiveDurationSec * sampleRate
         val mixFloat = FloatArray(totalSamples)
         val speechOnlyFloat = FloatArray(totalSamples)
 
-        // 2. Place dialogue clips cleanly on timeline
+        // 1. Place normalized dialogue stems cleanly on timeline
         for ((turn, samples) in placedDialogueTurns) {
+            val peak = samples.maxOfOrNull { abs(it.toInt()) }?.coerceAtLeast(1) ?: 1
+            val gain = (24_000f / peak.toFloat()).coerceIn(0.8f, 2.2f)
             val startIdx = (turn.startSec * sampleRate).roundToInt().coerceIn(0, max(0, totalSamples - 1))
             for (i in samples.indices) {
                 val dst = startIdx + i
                 if (dst >= totalSamples) break
-                val v = samples[i] / 32768f
+                val v = (samples[i] / 32768f) * gain
                 mixFloat[dst] += v
                 speechOnlyFloat[dst] += v
             }
         }
 
-        // 3. Mix procedural + online meme SFX cues onto timeline
+        // 2. Mix procedural + online meme SFX cues with speech-aware ducking so dialogue stays crystal clear
         var appliedSfxCount = 0
-        for (cue in combinedSfx.take(16)) {
+        for (cue in combinedSfx.take(20)) {
             val sfxSamples: ShortArray? = if (cue.isOnline && !cue.onlineAudioUrl.isNullOrBlank()) {
                 memeSoundSearchService.downloadAndDecodePcm24k(context, cue.onlineAudioUrl, maxSeconds = 6)
             } else {
                 val preset = CartoonSfxCatalog.findById(cue.sfxId)
-                CartoonSfxSynthesizer.synthesizePcm16(preset, pitchScale = cue.pitchScale, volume = 0.72f)
+                CartoonSfxSynthesizer.synthesizePcm16(preset, pitchScale = cue.pitchScale, volume = 0.85f)
             }
             if (sfxSamples != null && sfxSamples.isNotEmpty()) {
                 val startIdx = (cue.atSec * sampleRate).roundToInt()
@@ -237,13 +263,15 @@ class CartoonVoiceSynthesizer(
                 for (i in sfxSamples.indices) {
                     val dst = startIdx + i
                     if (dst >= totalSamples) break
-                    mixFloat[dst] += (sfxSamples[i] / 32768f) * 0.72f
+                    val speechActive = abs(speechOnlyFloat[dst]) > 0.045f
+                    val sfxGain = if (speechActive) 0.42f else 0.84f
+                    mixFloat[dst] += (sfxSamples[i] / 32768f) * sfxGain
                 }
                 appliedSfxCount++
             }
         }
 
-        // 4. Soft-limit master PCM buffer so dialogue + SFX never distort/clip
+        // 3. Soft-limit master PCM buffer so dialogue + punchy SFX never clip
         val finalPcm = ShortArray(totalSamples)
         for (i in 0 until totalSamples) {
             val limited = Math.tanh(mixFloat[i].toDouble()).toFloat()
@@ -269,6 +297,32 @@ class CartoonVoiceSynthesizer(
             dialogueTurns = turnsOnly,
             sfxCount = appliedSfxCount,
             lipSyncFramesJson = lipSyncJson
+        )
+    }
+
+    suspend fun buildAudioTrack(
+        context: Context,
+        apiKey: String,
+        targetDurationSec: Int,
+        fps: Int,
+        dialogueLines: List<DialogueLineSpec>,
+        sfxCues: List<SfxCueSpec>,
+        attachedSfxCues: List<AttachedSoundCue>,
+        recordedVoiceClip: RecordedVoiceClip?
+    ): SynthesizedCartoonAudioResult? {
+        val stems = synthesizeDialogueStems(
+            apiKey = apiKey,
+            targetDurationSec = targetDurationSec,
+            dialogueLines = dialogueLines,
+            recordedVoiceClip = recordedVoiceClip
+        )
+        return mixMasterAudioTrack(
+            context = context,
+            targetDurationSec = targetDurationSec,
+            fps = fps,
+            dialogueStems = stems,
+            sfxCues = sfxCues,
+            attachedSfxCues = attachedSfxCues
         )
     }
 
@@ -406,6 +460,16 @@ class CartoonVoiceSynthesizer(
         private val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
         private val mapAdapter = moshi.adapter<Map<String, Any?>>(mapType)
 
+        fun resolveDialogueStartSec(
+            cursorSec: Float,
+            targetStartSec: Float?,
+            targetDurationSec: Int
+        ): Float {
+            val maxAnchor = (targetDurationSec.toFloat() - 0.6f).coerceAtLeast(0f)
+            val desired = targetStartSec?.coerceIn(0f, maxAnchor) ?: 0f
+            return max(cursorSec, desired)
+        }
+
         fun trimSilence(samples: ShortArray, threshold: Int = 220, padSamples: Int = 960): ShortArray {
             if (samples.isEmpty()) return samples
             var first = -1
@@ -423,8 +487,9 @@ class CartoonVoiceSynthesizer(
         }
 
         /**
-         * Generates compact 24fps JSON consumed by HTML5 Canvas `getSpeakerSpeech(speakerId, t)`
-         * so mouth openness (`0..1`) animates in lockstep with real spoken dialogue PCM energy.
+         * Generates compact 24fps JSON consumed by HTML5 Canvas `getSpeakerSpeech` & `getSpeakerViseme`
+         * so mouth openness (`0..1`) and viseme shape (`0=closed, 1=rounded O, 2=wide E, 3=open A`)
+         * animate cleanly with real spoken dialogue syllables and crisp consonant/pause closures.
          */
         fun buildLipSyncJson(
             speechSamples: FloatArray,
@@ -437,26 +502,72 @@ class CartoonVoiceSynthesizer(
             val samplesPerFrame = (sampleRate / fps).coerceAtLeast(1)
             val speakerIds = turns.map { it.speakerId }.distinct()
 
-            val amplitudes = ArrayList<Double>(totalFrames)
+            val rawRms = DoubleArray(totalFrames)
+            val zcrRates = DoubleArray(totalFrames)
             val speakerIndices = ArrayList<Int>(totalFrames)
 
+            var maxSpeechRms = 0.08
             for (f in 0 until totalFrames) {
-                val startSample = (f * samplesPerFrame).coerceIn(0, max(0, speechSamples.lastIndex))
-                val endSample = ((f + 1) * samplesPerFrame).coerceIn(startSample, speechSamples.size)
-                var sumSq = 0.0
-                val count = (endSample - startSample).coerceAtLeast(1)
-                for (s in startSample until endSample) {
-                    val v = speechSamples[s].toDouble()
-                    sumSq += v * v
-                }
-                val rms = sqrt(sumSq / count)
-                val mouth = (rms * 4.2).coerceIn(0.0, 1.0)
-                amplitudes.add((mouth * 100.0).roundToInt() / 100.0)
-
                 val tSec = f.toFloat() / fps.toFloat()
                 val activeTurn = turns.firstOrNull { tSec in it.startSec..it.endSec }
                 val spIdx = if (activeTurn != null) speakerIds.indexOf(activeTurn.speakerId) else -1
                 speakerIndices.add(spIdx)
+                if (spIdx < 0) continue
+
+                val startSample = (f * samplesPerFrame).coerceIn(0, max(0, speechSamples.lastIndex))
+                val endSample = ((f + 1) * samplesPerFrame).coerceIn(startSample, speechSamples.size)
+                var sumSq = 0.0
+                var zeroCrossings = 0
+                var prevSign = 0
+                val count = (endSample - startSample).coerceAtLeast(1)
+                for (s in startSample until endSample) {
+                    val v = speechSamples[s].toDouble()
+                    sumSq += v * v
+                    val sign = if (v > 0.008) 1 else if (v < -0.008) -1 else 0
+                    if (sign != 0 && prevSign != 0 && sign != prevSign) {
+                        zeroCrossings++
+                    }
+                    if (sign != 0) prevSign = sign
+                }
+                val rms = sqrt(sumSq / count)
+                rawRms[f] = rms
+                zcrRates[f] = zeroCrossings.toDouble() / count.toDouble()
+                if (rms > maxSpeechRms) maxSpeechRms = rms
+            }
+
+            val normGain = (0.85 / maxSpeechRms).coerceIn(3.4, 8.5)
+            val amplitudes = ArrayList<Double>(totalFrames)
+            val visemes = ArrayList<Int>(totalFrames)
+            var env = 0.0
+
+            for (f in 0 until totalFrames) {
+                if (speakerIndices[f] < 0) {
+                    env *= 0.28
+                    if (env < 0.04) env = 0.0
+                    amplitudes.add((env * 100.0).roundToInt() / 100.0)
+                    visemes.add(0)
+                    continue
+                }
+
+                val scaled = ((rawRms[f] - 0.015).coerceAtLeast(0.0) * normGain).coerceIn(0.0, 1.0)
+                // Fast attack (0.74) for crisp syllable opens, smooth release (0.38) for natural speech closures
+                env = if (scaled >= env) {
+                    env + (scaled - env) * 0.74
+                } else {
+                    env + (scaled - env) * 0.38
+                }
+                if (env < 0.06) env = 0.0
+
+                val mouth = env.coerceIn(0.0, 1.0)
+                amplitudes.add((mouth * 100.0).roundToInt() / 100.0)
+
+                val viseme = when {
+                    mouth < 0.08 -> 0 // Closed / pause / bilabial
+                    mouth >= 0.56 -> 3 // Wide open A/AA vowel
+                    zcrRates[f] >= 0.14 -> 2 // High-frequency / wide E/I/S smile
+                    else -> 1 // Warm low-ZCR rounded O/U
+                }
+                visemes.add(viseme)
             }
 
             return mapAdapter.toJson(
@@ -464,6 +575,7 @@ class CartoonVoiceSynthesizer(
                     "fps" to fps,
                     "speakers" to speakerIds,
                     "amp" to amplitudes,
+                    "vis" to visemes,
                     "spk" to speakerIndices
                 )
             )

@@ -77,6 +77,7 @@ import com.example.video.CartoonExportState
 import com.example.video.CartoonSfxSynthesizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -95,20 +96,26 @@ fun Cartoon2dArtifactCard(
     var showFullscreen by remember(artifact.id) { mutableStateOf(false) }
     var cardWebView by remember(artifact.id) { mutableStateOf<WebView?>(null) }
 
+    var fullscreenWebView by remember(artifact.id) { mutableStateOf<WebView?>(null) }
+
     val hasAudio = artifact.audioMeta != null
     val isExportingThis = exportState.isExporting && exportState.artifactId == artifact.id
     val ratio = artifact.aspectSpec.aspectRatio.coerceIn(0.35f, 2.8f)
 
-    // Synchronized AudioTrack loop playback when Cartoon2dArtifact includes voice/SFX PCM
+    // Synchronized AudioTrack loop playback + live Audio->Canvas clock lock (<45ms drift) for exact lip-sync
     LaunchedEffect(artifact.id, isPaused, isMuted, audioRestartNonce) {
         val pcmPath = artifact.audioMeta?.pcmFilePath ?: return@LaunchedEffect
         if (isPaused || isMuted) return@LaunchedEffect
         val file = File(pcmPath)
         if (!file.exists() || file.length() < 4) return@LaunchedEffect
 
-        withContext(Dispatchers.IO) {
-            val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@withContext
-            val sampleRate = artifact.audioMeta.sampleRateHz.coerceAtLeast(8000)
+        val audioBytes = withContext(Dispatchers.IO) { runCatching { file.readBytes() }.getOrNull() }
+            ?: return@LaunchedEffect
+        val totalSamples = (audioBytes.size / 2).toLong().coerceAtLeast(1L)
+        val sampleRate = artifact.audioMeta.sampleRateHz.coerceAtLeast(8000)
+        val activeTrackRef = java.util.concurrent.atomic.AtomicReference<AudioTrack?>(null)
+
+        val audioJob = launch(Dispatchers.IO) {
             val minBuf = AudioTrack.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_MONO,
@@ -134,25 +141,44 @@ fun Cartoon2dArtifactCard(
                     .setBufferSizeInBytes(maxOf(minBuf * 2, 9600))
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
+                activeTrackRef.set(track)
                 track.play()
 
                 var offset = 0
                 while (isActive) {
-                    if (offset >= bytes.size) {
+                    if (offset >= audioBytes.size) {
                         offset = 0
                     }
-                    val chunk = minOf(4800, bytes.size - offset)
-                    val written = track.write(bytes, offset, chunk)
+                    val chunk = minOf(4800, audioBytes.size - offset)
+                    val written = track.write(audioBytes, offset, chunk)
                     if (written <= 0) break
                     offset += written
                 }
             } catch (_: Exception) {
             } finally {
+                activeTrackRef.set(null)
                 runCatching {
                     track?.stop()
                     track?.release()
                 }
             }
+        }
+
+        try {
+            while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                kotlinx.coroutines.delay(65L)
+                val track = activeTrackRef.get() ?: continue
+                val headFrames = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                val loopedFrames = headFrames % totalSamples
+                val sec = loopedFrames.toDouble() / sampleRate.toDouble()
+                val syncJs = "if (window.__ayeshaSyncAudioTime) window.__ayeshaSyncAudioTime($sec);"
+                cardWebView?.evaluateJavascript(syncJs, null)
+                if (showFullscreen) {
+                    fullscreenWebView?.evaluateJavascript(syncJs, null)
+                }
+            }
+        } finally {
+            audioJob.cancel()
         }
     }
 
@@ -513,7 +539,7 @@ fun Cartoon2dArtifactCard(
                         ) {
                             CartoonWebViewStage(
                                 artifact = artifact,
-                                onWebViewReady = {},
+                                onWebViewReady = { fullscreenWebView = it },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

@@ -251,10 +251,28 @@ object CartoonVideoSpecResolver {
         val hasFollowUpEditIntent = hasPreviousCartoon && listOf(
             "রেশিও", "aspect", "16:9", "9:16", "1:1", "4:5", "4:3", "21:9",
             "রঙ", "রং", "দৃশ্য", "বদলাও", "পরিবর্তন", "সেকেন্ড করো", "মিনিট করো",
-            "পার্ট ২", "part 2", "পরের সিন", "আরেকটু", "ভয়েস", "ভয়েস", "কথা বল", "সংলাপ", "সাউন্ড", "sfx", "মিম"
+            "পার্ট ২", "পার্ট 2", "part 2", "পরের সিন", "আরেকটু", "ভয়েস", "ভয়েস", "কথা বল", "সংলাপ", "সাউন্ড", "sfx", "মিম"
         ).any { lower.contains(it) } && !isPureAdviceQuestion
 
         return hasFollowUpEditIntent
+    }
+
+    /**
+     * Distinguishes a short tweak/part-2 instruction referencing the previous cartoon from a fresh new story prompt.
+     */
+    fun isFollowUpRefinement(prompt: String): Boolean {
+        val trimmed = prompt.trim()
+        if (trimmed.length > 140) return false
+        val lower = normalizeDigits(trimmed).lowercase()
+        val explicitNewStory = listOf(
+            "নতুন", "আরেকটা", "আরেকটি", "গল্প", "কাহিনী", "সেটিং", "চরিত্র 1", "চরিত্র 2"
+        ).any { lower.contains(it) }
+        if (explicitNewStory) return false
+        return listOf(
+            "আগের", "এটাকে", "এটা", "বদলাও", "পরিবর্তন", "চেঞ্জ", "পার্ট ২", "পার্ট 2", "part 2",
+            "রেশিও", "aspect", "16:9", "9:16", "1:1", "4:5", "21:9",
+            "আরেকটু", "আরও", "ধীরে", "দ্রুত", "ভয়েস যোগ", "ভয়েস যোগ", "রঙ", "রং"
+        ).any { lower.contains(it) }
     }
 
     fun normalizeDigits(input: String): String {

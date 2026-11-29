@@ -338,6 +338,102 @@ object CartoonSfxSynthesizer {
                     val env = minOf(1.0, p / 0.08) * (1.0 - maxOf(0.0, (p - 0.8) / 0.2))
                     (white * 0.65 + lpState * 0.35) * burst * env * 0.72
                 }
+                SfxSynthKind.HONK -> {
+                    val f = 295.0 + 35.0 * sin(p * PI)
+                    phase += 2.0 * PI * f / SAMPLE_RATE
+                    val env = minOf(1.0, p / 0.05) * (1.0 - maxOf(0.0, (p - 0.78) / 0.22))
+                    val horn = sin(phase) + 0.65 * sin(phase * 2.0) + 0.45 * sin(phase * 3.0) + 0.25 * sin(phase * 4.0)
+                    Math.tanh(horn * 1.1) * env * 0.75
+                }
+                SfxSynthKind.SCREECH -> {
+                    val f = 2150.0 - 520.0 * p + 120.0 * sin(t * 95.0)
+                    phase += 2.0 * PI * f / SAMPLE_RATE
+                    val env = minOf(1.0, p / 0.04) * exp(-2.4 * p)
+                    (Math.tanh(sin(phase) * 2.0) * 0.65 + white * 0.25) * env * 0.7
+                }
+                SfxSynthKind.TYPING_ZIP -> {
+                    val beat = (p * 11.0) % 1.0
+                    val clickEnv = exp(-28.0 * beat)
+                    val toneFreq = 850.0 + ((p * 11.0).toInt() % 4) * 220.0
+                    phase += 2.0 * PI * toneFreq / SAMPLE_RATE
+                    (sin(phase) * 0.6 + white * 0.4) * clickEnv * 0.78
+                }
+                SfxSynthKind.CHICKEN -> {
+                    val cluck = (p * 4.0) % 1.0
+                    val f = 540.0 + 280.0 * sin(cluck * PI) + 60.0 * sin(t * 80.0)
+                    phase += 2.0 * PI * f / SAMPLE_RATE
+                    val env = if (cluck < 0.65) sin((cluck / 0.65) * PI) else 0.0
+                    Math.tanh((sin(phase) + 0.5 * sin(phase * 2.0)) * 1.3) * env * 0.72
+                }
+                SfxSynthKind.DING_DONG -> {
+                    val f = if (p < 0.38) 880.0 else 1174.66
+                    val localP = if (p < 0.38) (p / 0.38) else ((p - 0.38) / 0.62)
+                    phase += 2.0 * PI * f / SAMPLE_RATE
+                    phase2 += 2.0 * PI * (f * 2.0) / SAMPLE_RATE
+                    val env = exp(-4.2 * localP)
+                    (sin(phase) * 0.72 + sin(phase2) * 0.22) * env * 0.85
+                }
+                SfxSynthKind.RECORD_SCRATCH -> {
+                    val zip = sin(p * PI * 5.0)
+                    val f = 720.0 + zip * 640.0 - 420.0 * p
+                    phase += 2.0 * PI * f.coerceAtLeast(120.0) / SAMPLE_RATE
+                    val env = minOf(1.0, p / 0.05) * exp(-2.8 * p)
+                    (Math.tanh(sin(phase) * 2.2) * 0.55 + white * 0.45 * abs(zip)) * env * 0.82
+                }
+                SfxSynthKind.BRUH_BASS -> {
+                    val f = 135.0 - 42.0 * p + 12.0 * sin(t * 28.0)
+                    phase += 2.0 * PI * f / SAMPLE_RATE
+                    phase2 += 2.0 * PI * (f * 3.1) / SAMPLE_RATE
+                    val env = minOf(1.0, p / 0.08) * exp(-2.2 * p)
+                    Math.tanh((sin(phase) * 0.9 + sin(phase2) * 0.42) * 1.45) * env * 0.88
+                }
+                SfxSynthKind.GULP_SWALLOW -> {
+                    val cycle = if (p < 0.48) p / 0.48 else (p - 0.48) / 0.52
+                    val f = if (p < 0.48) (240.0 + 360.0 * cycle) else (480.0 - 280.0 * cycle)
+                    phase += 2.0 * PI * f / SAMPLE_RATE
+                    val env = sin(cycle * PI)
+                    (sin(phase) * 0.82 + sin(phase * 1.5) * 0.2) * env * 0.78
+                }
+                SfxSynthKind.CHOMP_BITE -> {
+                    val bite = (p * 2.0) % 1.0
+                    val f = 310.0 - 180.0 * bite
+                    phase += 2.0 * PI * f / SAMPLE_RATE
+                    val env = exp(-14.0 * bite)
+                    (sin(phase) * 0.5 + white * 0.65) * env * 0.85
+                }
+                SfxSynthKind.SPLAT -> {
+                    val f = 220.0 * exp(-6.0 * p) + 75.0
+                    phase += 2.0 * PI * f / SAMPLE_RATE
+                    lpState = lpState * 0.6 + white * 0.4
+                    val env = minOf(1.0, p / 0.03) * exp(-4.8 * p)
+                    Math.tanh((sin(phase) * 0.6 + lpState * 1.2) * 1.5) * env * 0.85
+                }
+                SfxSynthKind.TADA_FANFARE -> {
+                    val f = if (p < 0.22) 523.25 else 783.99
+                    val localP = if (p < 0.22) (p / 0.22) else ((p - 0.22) / 0.78)
+                    phase += 2.0 * PI * f / SAMPLE_RATE
+                    phase2 += 2.0 * PI * (f * 1.25) / SAMPLE_RATE
+                    val env = minOf(1.0, localP / 0.05) * exp(-2.3 * localP)
+                    Math.tanh((sin(phase) * 0.7 + sin(phase2) * 0.55 + sin(phase * 1.5) * 0.45) * 1.15) * env * 0.8
+                }
+                SfxSynthKind.SPRING_WOBBLE -> {
+                    val f = 360.0 + 185.0 * sin(t * 52.0) - 90.0 * p
+                    phase += 2.0 * PI * f.coerceAtLeast(110.0) / SAMPLE_RATE
+                    val env = minOf(1.0, p / 0.04) * exp(-2.4 * p)
+                    sin(phase) * env * 0.78
+                }
+                SfxSynthKind.CASH_REGISTER -> {
+                    if (p < 0.28) {
+                        val kp = p / 0.28
+                        phase += 2.0 * PI * 420.0 / SAMPLE_RATE
+                        (white * 0.55 + sin(phase) * 0.45) * exp(-9.0 * kp) * 0.75
+                    } else {
+                        val bp = (p - 0.28) / 0.72
+                        phase += 2.0 * PI * 2093.0 / SAMPLE_RATE
+                        phase2 += 2.0 * PI * 2637.02 / SAMPLE_RATE
+                        (sin(phase) * 0.65 + sin(phase2) * 0.45) * exp(-4.6 * bp) * 0.88
+                    }
+                }
             }
 
             out[i] = sample.toFloat().coerceIn(-0.98f, 0.98f)

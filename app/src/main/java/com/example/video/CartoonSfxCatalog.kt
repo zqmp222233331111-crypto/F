@@ -30,7 +30,20 @@ enum class SfxSynthKind {
     ALARM,
     HEARTBEAT,
     CRICKET,
-    APPLAUSE
+    APPLAUSE,
+    HONK,
+    SCREECH,
+    TYPING_ZIP,
+    CHICKEN,
+    DING_DONG,
+    RECORD_SCRATCH,
+    BRUH_BASS,
+    GULP_SWALLOW,
+    CHOMP_BITE,
+    SPLAT,
+    TADA_FANFARE,
+    SPRING_WOBBLE,
+    CASH_REGISTER
 }
 
 data class SoundEffectPreset(
@@ -260,6 +273,123 @@ object CartoonSfxCatalog {
             synthKind = SfxSynthKind.APPLAUSE,
             durationMs = 1500,
             keywords = listOf("applause", "clap", "cheer", "হাততালি", "করতালি")
+        ),
+        SoundEffectPreset(
+            id = "honk",
+            nameBn = "হঁক / ক্লাউন হর্ন (Honk)",
+            descriptionBn = "নাক টেপা বা বোকা কাণ্ডের মজার হর্ন",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.HONK,
+            durationMs = 420,
+            keywords = listOf("honk", "clown", "nose", "হঁক", "নাক", "হর্ন")
+        ),
+        SoundEffectPreset(
+            id = "screech",
+            nameBn = "হঠাৎ ব্রেক স্ক্রিচ (Screech)",
+            descriptionBn = "দৌড়ে এসে হঠাৎ ব্রেক কষার তীক্ষ্ণ শব্দ",
+            category = SfxCategory.CARTOON_ACTION,
+            synthKind = SfxSynthKind.SCREECH,
+            durationMs = 520,
+            keywords = listOf("screech", "brake", "skid", "ব্রেক", "স্ক্রিচ")
+        ),
+        SoundEffectPreset(
+            id = "typing_zip",
+            nameBn = "দ্রুত টাইপিং (Fast Typing)",
+            descriptionBn = "ফোন বা ক্যালকুলেটরে ঝড়ের গতিতে চাপা",
+            category = SfxCategory.CARTOON_ACTION,
+            synthKind = SfxSynthKind.TYPING_ZIP,
+            durationMs = 850,
+            keywords = listOf("type", "typing", "calculator", "click", "টাইপ", "ক্যালকুলেটর")
+        ),
+        SoundEffectPreset(
+            id = "chicken",
+            nameBn = "মুরগির কক-কক (Chicken)",
+            descriptionBn = "কমেডি টুইস্টে মুরগির ডাক",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.CHICKEN,
+            durationMs = 820,
+            keywords = listOf("chicken", "cluck", "hen", "মুরগি", "কক")
+        ),
+        SoundEffectPreset(
+            id = "ding_dong",
+            nameBn = "ডিং-ডং নোটিফিকেশন (Ding Dong)",
+            descriptionBn = "বিকাশ পেমেন্ট বা মেসেজ সফল হওয়ার সুর",
+            category = SfxCategory.SCI_FI_GAME,
+            synthKind = SfxSynthKind.DING_DONG,
+            durationMs = 640,
+            keywords = listOf("ding", "dong", "notification", "success", "ডিং", "বিকাশ")
+        ),
+        SoundEffectPreset(
+            id = "record_scratch",
+            nameBn = "রেকর্ড স্ক্র্যাচ (Plot Twist Stop)",
+            descriptionBn = "হঠাৎ কাণ্ড ঘটে গেলে বা ফ্রিজ-ফ্রেম টুইস্টে",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.RECORD_SCRATCH,
+            durationMs = 460,
+            keywords = listOf("scratch", "twist", "freeze", "pause", "হঠাৎ", "টুইস্ট")
+        ),
+        SoundEffectPreset(
+            id = "bruh_bass",
+            nameBn = "ব্রাহ বেস ড্রপ (Bruh Meme)",
+            descriptionBn = "ভ্যাবলা বা বোকা চাহনিতে মজার মিম ড্রপ",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.BRUH_BASS,
+            durationMs = 580,
+            keywords = listOf("bruh", "meme", "dumb", "stare", "বোকা", "মিম")
+        ),
+        SoundEffectPreset(
+            id = "gulp_swallow",
+            nameBn = "ভয়ে ঢোঁক গেলা (Cartoon Gulp)",
+            descriptionBn = "বিপদ দেখে বা ভয় পেয়ে ঢোঁক গেলার শব্দ",
+            category = SfxCategory.CARTOON_ACTION,
+            synthKind = SfxSynthKind.GULP_SWALLOW,
+            durationMs = 420,
+            keywords = listOf("gulp", "swallow", "nervous", "fear", "ভয়", "ঢোঁক")
+        ),
+        SoundEffectPreset(
+            id = "chomp_bite",
+            nameBn = "কড়মড় কামড় (Cartoon Chomp)",
+            descriptionBn = "খাবার খাওয়া বা মজার কামড় দেওয়ার শব্দ",
+            category = SfxCategory.CARTOON_ACTION,
+            synthKind = SfxSynthKind.CHOMP_BITE,
+            durationMs = 340,
+            keywords = listOf("chomp", "bite", "eat", "কামড়", "খাওয়া")
+        ),
+        SoundEffectPreset(
+            id = "splat",
+            nameBn = "থ্যাপ/পচাৎ (Cartoon Splat)",
+            descriptionBn = "কলা, কেক বা কাদায় পিছলে পড়ার স্ল্যাপস্টিক শব্দ",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.SPLAT,
+            durationMs = 400,
+            keywords = listOf("splat", "slip", "banana", "পিছলে", "কলা", "পড়া")
+        ),
+        SoundEffectPreset(
+            id = "tada_fanfare",
+            nameBn = "টা-ডা! ফ্যানফেয়ার (Ta-Da)",
+            descriptionBn = "দারুণ সারপ্রাইজ বা জয়ের মুহূর্তের ফ্যানফেয়ার",
+            category = SfxCategory.REACTION_DRAMA,
+            synthKind = SfxSynthKind.TADA_FANFARE,
+            durationMs = 950,
+            keywords = listOf("tada", "fanfare", "win", "reveal", "সারপ্রাইজ", "জয়")
+        ),
+        SoundEffectPreset(
+            id = "spring_wobble",
+            nameBn = "থরথর কাঁপা (Wobble Shiver)",
+            descriptionBn = "চেয়ার কাঁপা, ভয় বা অদ্ভুত ভঙ্গির কার্টুন শব্দ",
+            category = SfxCategory.CARTOON_ACTION,
+            synthKind = SfxSynthKind.SPRING_WOBBLE,
+            durationMs = 760,
+            keywords = listOf("wobble", "shake", "shiver", "কাঁপা", "চেয়ার")
+        ),
+        SoundEffectPreset(
+            id = "cash_register",
+            nameBn = "ক্যাশ রেজিস্টার চা-চিং! (Cha-Ching)",
+            descriptionBn = "টাকা পাওয়া, কেনাবেচা বা ক্যাশআউট সফল হওয়ার শব্দ",
+            category = SfxCategory.COMEDY_MEME,
+            synthKind = SfxSynthKind.CASH_REGISTER,
+            durationMs = 780,
+            keywords = listOf("cash", "money", "register", "bkash", "টাকা", "দোকান", "বিকাশ")
         )
     )
 
@@ -267,4 +397,7 @@ object CartoonSfxCatalog {
         presets.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: presets.first()
 
     fun validIdsCsv(): String = presets.joinToString(", ") { it.id }
+
+    fun promptCatalogSummary(): String =
+        presets.joinToString("\n") { "- ${it.id} (${it.durationMs}ms): ${it.descriptionBn}" }
 }

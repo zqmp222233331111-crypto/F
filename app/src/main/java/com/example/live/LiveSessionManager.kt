@@ -206,6 +206,7 @@ class LiveSessionManager(
                 }
             )
             liveClient = client
+            val initialGreeting = SystemInstructionBuilder.buildInitialGreeting(mode, customChar)
             client.connect(
                 LiveSessionConfig(
                     apiKey = apiKey,
@@ -214,7 +215,8 @@ class LiveSessionManager(
                     includeMemoryTools = settings.memoryEnabled,
                     includePhoneControlTools = settings.phoneControlMasterEnabled,
                     includeGoogleSearch = false,
-                    turnPauseMs = settings.turnPauseMs
+                    turnPauseMs = settings.turnPauseMs,
+                    initialGreetingPrompt = initialGreeting
                 )
             )
 

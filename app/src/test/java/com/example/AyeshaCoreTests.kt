@@ -604,8 +604,8 @@ class AyeshaCoreTests {
     }
 
     @Test
-    fun `sfx catalog synthesizes 22 procedural presets with pitch scaling and round-trips PCM bytes`() {
-        assertEquals(22, CartoonSfxCatalog.presets.size)
+    fun `sfx catalog synthesizes 35 procedural presets with pitch scaling and round-trips PCM bytes`() {
+        assertEquals(35, CartoonSfxCatalog.presets.size)
         val boing = CartoonSfxCatalog.findById("boing")
         val normal = CartoonSfxSynthesizer.synthesizePcm16(boing, pitchScale = 1.0f)
         val lower = CartoonSfxSynthesizer.synthesizePcm16(boing, pitchScale = 0.75f)
@@ -615,7 +615,7 @@ class AyeshaCoreTests {
         assertTrue(lower.size > higher.size)
         assertTrue(normal.any { it.toInt() != 0 })
 
-        // Verify all 22 procedural synth kinds execute cleanly without throwing or returning silence
+        // Verify all 35 procedural synth kinds execute cleanly without throwing or returning silence
         CartoonSfxCatalog.presets.forEach { preset ->
             val pcm = CartoonSfxSynthesizer.synthesizePcm16(preset)
             assertTrue("${preset.id} non-empty", pcm.isNotEmpty())
@@ -717,6 +717,7 @@ class AyeshaCoreTests {
         assertTrue(lipJson.contains("\"fps\":24"))
         assertTrue(lipJson.contains("\"char1\""))
         assertTrue(lipJson.contains("\"amp\""))
+        assertTrue(lipJson.contains("\"vis\""))
         assertTrue(lipJson.contains("\"spk\""))
     }
 
@@ -822,7 +823,8 @@ class AyeshaCoreTests {
         )
         assertTrue(html.contains("window.__AYESHA_LIPSYNC__"))
         assertTrue(html.contains("function getSpeakerSpeech(speakerId, t)"))
-        assertTrue(html.contains("function drawCartoonMouth(c, x, y, r, mouthOpen)"))
+        assertTrue(html.contains("function getSpeakerViseme(speakerId, t)"))
+        assertTrue(html.contains("function drawCartoonMouth(c, x, y, r, mouthOpen, visemeShape)"))
         assertTrue(html.contains("window.onerror"))
         assertTrue(html.contains("window.__ayeshaStart"))
     }
@@ -860,5 +862,219 @@ class AyeshaCoreTests {
         val ok = outcome as com.example.video.TrendRadarOutcome.Success
         assertEquals(1, ok.result.ideas.size)
         assertEquals("মজার বিড়াল", ok.result.ideas.first().topicTitleBn)
+    }
+
+    @Test
+    fun `2-phase cartoon storyboard, vector richness check, beat anchoring, and refinement isolation work together`() {
+        // Fresh multi-beat story must NOT inherit previousArtifact, whereas short edits DO
+        val longFreshPrompt = "একটি ১৫ সেকেন্ডের অত্যন্ত ফানি 2D কার্টুন বানাও। চরিত্র ১: স্মার্ট মেয়ে। চরিত্র ২: বিকাশ ও ফ্লেক্সিলোডের দোকানদার। ০-৩ সেকেন্ডে ব্রেক কষে..."
+        assertFalse(CartoonVideoSpecResolver.isFollowUpRefinement(longFreshPrompt))
+        assertFalse(CartoonVideoSpecResolver.isFollowUpRefinement("নতুন একটা বাঘ ও শেয়ালের গল্প বানাও"))
+        assertTrue(CartoonVideoSpecResolver.isFollowUpRefinement("এটাকে ১৬:৯ রেশিওতে বদলাও"))
+        assertTrue(CartoonVideoSpecResolver.isFollowUpRefinement("পার্ট ২ বানাও"))
+
+        // Beat-anchored dialogue scheduling honors targetStartSec without stepping backward
+        assertEquals(3.2f, CartoonVoiceSynthesizer.resolveDialogueStartSec(0.4f, 3.2f, 15))
+        assertEquals(5.0f, CartoonVoiceSynthesizer.resolveDialogueStartSec(5.0f, 3.2f, 15))
+        assertEquals(14.4f, CartoonVoiceSynthesizer.resolveDialogueStartSec(0.5f, 18.0f, 15))
+
+        // Coding candidate models prioritize full Flash models over lite
+        val codingModels = com.example.data.GeminiModelResolver.codingCandidateModels()
+        assertTrue(codingModels.indexOf("gemini-3.8-flash") < codingModels.indexOf("gemini-3.5-flash-lite"))
+
+        val spec = CartoonVideoSpecResolver.resolveAspectSpec("9:16", CartoonRatioPreset.PORTRAIT_9_16)
+        val sbReq = Cartoon2dGeneratorService.buildStoryboardRequestJson(
+            prompt = "বিকাশ ও ফ্লেক্সিলোডের দোকানে স্মার্ট মেয়ের কৌতুক",
+            aspectSpec = spec,
+            durationSec = 15,
+            outputLanguage = ShortsOutputLanguage.BANGLA,
+            enableVoiceAndSfx = true
+        )
+        assertTrue(sbReq.contains("screech"))
+        assertTrue(sbReq.contains("typing_zip"))
+        assertTrue(sbReq.contains("targetStartSec"))
+
+        val fakeSbResp = """
+            {
+              "candidates": [{
+                "content": {
+                  "parts": [{
+                    "text": "{\"titleBn\":\"বিকাশ ও ফ্লেক্সিলোড কমেডি\",\"sceneSummaryBn\":\"স্মার্ট মেয়ে দোকানে এসে ক্যালকুলেটরে ধোঁয়া তুলে দেয়।\",\"environmentSummary\":\"উজ্জ্বল দিনের বাজার ও বিকাশ ও ফ্লেক্সিলোড দোকান\",\"characters\":[{\"id\":\"char1\",\"nameBn\":\"স্মার্ট মেয়ে\",\"appearance\":\"চশমা পরা তরুণী\",\"outfitColors\":\"#F43F5E,#1E293B\",\"props\":\"স্মার্টফোন\",\"voicePresetId\":\"youth_girl\"}],\"sceneBeats\":[{\"startSec\":0,\"endSec\":3,\"cameraAction\":\"Zoom in\",\"visualAction\":\"মেয়েটি ব্রেক কষে দাঁড়ায়\",\"vfxHint\":\"comic burst\",\"captionBn\":\"ব্রেক!\"}],\"dialogueLines\":[{\"speakerId\":\"char1\",\"speakerNameBn\":\"স্মার্ট মেয়ে\",\"text\":\"ভাইয়া ১০০ টাকা ক্যাশআউট দেন!\",\"voicePresetId\":\"youth_girl\",\"targetStartSec\":0.5,\"pauseAfterMs\":250}],\"sfxCues\":[{\"sfxId\":\"screech\",\"atSec\":1.2,\"pitchScale\":1.0}]}"
+                  }]
+                }
+              }]
+            }
+        """.trimIndent()
+
+        val sbPlan = Cartoon2dGeneratorService.parseStoryboardResponse(fakeSbResp, 15)
+        assertNotNull(sbPlan)
+        assertEquals("বিকাশ ও ফ্লেক্সিলোড কমেডি", sbPlan!!.titleBn)
+        assertEquals(0.5f, sbPlan.dialogueLines.first().targetStartSec)
+        assertEquals("screech", sbPlan.sfxCues.first().sfxId)
+
+        val vectorReq = Cartoon2dGeneratorService.buildVectorCodeRequestJson(
+            prompt = "বিকাশ ও ফ্লেক্সিলোড",
+            storyboard = sbPlan,
+            aspectSpec = spec,
+            durationSec = 15,
+            outputLanguage = ShortsOutputLanguage.BANGLA,
+            enableVoiceAndSfx = true
+        )
+        assertTrue(vectorReq.contains("\"responseMimeType\":\"text/plain\""))
+        assertTrue(vectorReq.contains("#1E1B18"))
+        assertTrue(vectorReq.contains("drawComicBurst"))
+
+        val trivialJs = "function renderFrame(ctx, W, H, t, duration) { ctx.fillRect(0, 0, W, H); }"
+        assertFalse(Cartoon2dGeneratorService.passesVectorRichnessCheck(trivialJs))
+
+        val richJs = buildString {
+            append("function drawShop(ctx, W, H) { ctx.strokeStyle = '#1E1B18'; ctx.lineWidth = 4; ")
+            append("ctx.beginPath(); ctx.arc(100, 100, 40, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ")
+            append("ctx.beginPath(); ctx.ellipse(150, 150, 30, 20, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ")
+            append("ctx.beginPath(); ctx.quadraticCurveTo(50, 50, 80, 90); ctx.stroke(); ")
+            append("ctx.beginPath(); ctx.bezierCurveTo(10, 20, 30, 40, 50, 60); ctx.stroke(); ")
+            append("ctx.strokeRect(20, 20, 120, 80); }\n")
+            append("function renderFrame(ctx, W, H, t, duration) { drawShop(ctx, W, H); ")
+            append("// " + "vector detail padding ".repeat(65))
+            append(" }")
+        }
+        assertTrue(Cartoon2dGeneratorService.passesVectorRichnessCheck(richJs))
+
+        val plainExtracted = Cartoon2dGeneratorService.extractPlainJsCode(
+            "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"```javascript\\n$richJs\\n```\"}]}}]}"
+        )
+        assertNotNull(plainExtracted)
+        assertTrue(Cartoon2dGeneratorService.passesVectorRichnessCheck(plainExtracted!!))
+
+        val dialoguesJson = Cartoon2dGeneratorService.buildDialoguesJson(emptyList(), sbPlan.dialogueLines, 15)
+        val html = Cartoon2dGeneratorService.buildStandaloneHtml(
+            aspectSpec = spec,
+            durationSec = 15,
+            jsCode = plainExtracted,
+            lipSyncFramesJson = "{\"fps\":24,\"speakers\":[\"char1\"],\"amp\":[0.6],\"spk\":[0]}",
+            dialoguesJson = dialoguesJson
+        )
+        assertTrue(html.contains("window.__AYESHA_DIALOGUES__"))
+        assertTrue(html.contains("window.__ayeshaSyncAudioTime"))
+        assertTrue(html.contains("function getSpeakerViseme"))
+        assertTrue(html.contains("function drawVectorEye"))
+        assertTrue(html.contains("function drawJointedLimb"))
+        assertTrue(html.contains("function drawComicBurst"))
+        assertTrue(html.contains("function drawSweatDrop"))
+        assertTrue(html.contains("function drawSubtitleBar"))
+        assertTrue(html.contains("ভাইয়া ১০০ টাকা ক্যাশআউট দেন!"))
+
+        // Phase C: Autonomous Sound-Design & Post-Production Auto-Edit checks JS + measured turns
+        val measuredTurns = listOf(
+            DialogueTurnInfo("char1", "স্মার্ট মেয়ে", "ভাইয়া ১০০ টাকা ক্যাশআউট দেন!", 0.5f, 2.7f, "youth_girl")
+        )
+        val postEditReq = Cartoon2dGeneratorService.buildAudioPostEditRequestJson(
+            prompt = "বিকাশ ও ফ্লেক্সিলোড দোকানে কমেডি",
+            storyboard = sbPlan,
+            jsCode = plainExtracted,
+            dialogueTurns = measuredTurns,
+            durationSec = 15
+        )
+        assertTrue(postEditReq.contains("record_scratch"))
+        assertTrue(postEditReq.contains("cash_register"))
+        assertTrue(postEditReq.contains("0.50s .. 2.70s"))
+
+        val fakePhaseCResp = """
+            {"candidates":[{"content":{"parts":[{"text":"{\"sfxCues\":[{\"sfxId\":\"screech\",\"atSec\":1.1,\"pitchScale\":1.0},{\"sfxId\":\"typing_zip\",\"atSec\":4.2,\"pitchScale\":1.05},{\"sfxId\":\"cash_register\",\"atSec\":12.4,\"pitchScale\":1.0},{\"sfxId\":\"nonexistent_sfx\",\"atSec\":2.0}]}"}]}}]}
+        """.trimIndent()
+        val parsedSfx = Cartoon2dGeneratorService.parsePostEditSfxResponse(fakePhaseCResp, 15)
+        assertNotNull(parsedSfx)
+        assertEquals(3, parsedSfx!!.size)
+        assertEquals(listOf("screech", "typing_zip", "cash_register"), parsedSfx.map { it.sfxId })
+
+        val inferred = Cartoon2dGeneratorService.inferSfxCuesFromCodeAndBeats(
+            prompt = "বিকাশ দোকান",
+            storyboard = sbPlan,
+            jsCode = plainExtracted,
+            dialogueTurns = measuredTurns,
+            durationSec = 15
+        )
+        assertTrue(inferred.size >= 2)
+    }
+
+    @Test
+    fun `relationship and custom modes enforce same-room co-presence, heightened warmth, zero call talk, and exact address names`() {
+        val gfInstruction = SystemInstructionBuilder.build(
+            settings = UserSettings(emotionLevel = 0.45f, memoryEnabled = true),
+            mode = AyeshaMode.GIRLFRIEND,
+            customCharacter = null,
+            memories = listOf(MemoryEntity(characterId = "mode_girlfriend", factKey = "last_call_summary", factValue = "রাতে গল্প হচ্ছিল")),
+            effectiveVoice = VoiceCatalog.findByName("Sulafat")
+        )
+        assertTrue(gfInstruction.contains("PHYSICALLY TOGETHER IN PERSON RIGHT NOW"))
+        assertTrue(gfInstruction.contains("STRICT ZERO-CALL & SAME-SPACE RULE"))
+        assertTrue(gfInstruction.contains("MANDATORY PET NAME ('বস')"))
+        assertTrue(gfInstruction.contains("Emotional expressiveness: 92%"))
+        assertTrue(gfInstruction.contains("WARMTH AMPLIFIER"))
+        assertFalse(gfInstruction.contains("You are on a LIVE voice/video call"))
+        assertFalse(gfInstruction.contains("recent call context"))
+
+        val gfGreeting = SystemInstructionBuilder.buildInitialGreeting(AyeshaMode.GIRLFRIEND, null)
+        assertTrue(gfGreeting.contains("'বস'"))
+        assertTrue(gfGreeting.contains("একই ঘরের ভেতরে"))
+        assertTrue(gfGreeting.contains("কোনো ফোন কল বা ভিডিও কল নয়"))
+        assertFalse(gfGreeting.contains("কলটি মাত্র রিসিভ হয়েছে"))
+
+        val wifeInstruction = SystemInstructionBuilder.build(
+            settings = UserSettings(emotionLevel = 0.50f, memoryEnabled = true),
+            mode = AyeshaMode.WIFE,
+            customCharacter = null,
+            memories = emptyList(),
+            effectiveVoice = VoiceCatalog.findByName("Sulafat")
+        )
+        assertTrue(wifeInstruction.contains("PHYSICALLY TOGETHER IN PERSON RIGHT NOW"))
+        assertTrue(wifeInstruction.contains("STRICT ZERO-CALL & SAME-SPACE RULE"))
+        assertTrue(wifeInstruction.contains("MANDATORY PET NAME ('সোনা')"))
+        assertTrue(wifeInstruction.contains("Emotional expressiveness: 92%"))
+        assertFalse(wifeInstruction.contains("You are on a LIVE voice/video call"))
+
+        val wifeGreeting = SystemInstructionBuilder.buildInitialGreeting(AyeshaMode.WIFE, null)
+        assertTrue(wifeGreeting.contains("'সোনা'"))
+        assertTrue(wifeGreeting.contains("একই ঘরের ভেতরে"))
+        assertTrue(wifeGreeting.contains("কোনো ফোন কল বা ভিডিও কল নয়"))
+        assertFalse(wifeGreeting.contains("কলটি মাত্র রিসিভ হয়েছে"))
+
+        val customChar = com.example.data.db.CustomCharacterEntity(
+            id = "custom_personal",
+            name = "নীরা",
+            relationshipRole = "প্রিয়তমা",
+            callUserAs = "জানপাখি",
+            language = "বাংলাদেশি বাংলা",
+            voiceName = "Sulafat",
+            interests = "বৃষ্টি, কফি",
+            description = "সবসময় হাসিখুশি ও আদুরে মেজাজে পাশে বসে কথা বলবে।",
+            funLevel = 0.8f,
+            emotionLevel = 0.9f,
+            seriousnessLevel = 0.2f,
+            talkativenessLevel = 0.7f
+        )
+        val customInstruction = SystemInstructionBuilder.build(
+            settings = UserSettings(selectedModeId = AyeshaMode.CUSTOM.id, selectedCustomCharacterId = "custom_personal"),
+            mode = AyeshaMode.CUSTOM,
+            customCharacter = customChar,
+            memories = emptyList(),
+            effectiveVoice = VoiceCatalog.findByName("Sulafat")
+        )
+        assertTrue(customInstruction.contains("PHYSICALLY TOGETHER IN PERSON RIGHT NOW"))
+        assertTrue(customInstruction.contains("STRICT ZERO-CALL & SAME-SPACE RULE"))
+        assertTrue(customInstruction.contains("USER'S PERSONAL DOMAIN (DO NOT OVERRIDE)"))
+        assertTrue(customInstruction.contains("নীরা"))
+        assertTrue(customInstruction.contains("জানপাখি"))
+        assertFalse(customInstruction.contains("You are on a LIVE voice/video call"))
+
+        val customGreeting = SystemInstructionBuilder.buildInitialGreeting(AyeshaMode.CUSTOM, customChar)
+        assertTrue(customGreeting.contains("নীরা"))
+        assertTrue(customGreeting.contains("'জানপাখি'"))
+        assertTrue(customGreeting.contains("কোনো ফোন কল বা ভিডিও কল নয়"))
+        assertFalse(customGreeting.contains("বস"))
+        assertFalse(customGreeting.contains("সোনা"))
+
+        val assistantGreeting = SystemInstructionBuilder.buildInitialGreeting(AyeshaMode.ASSISTANT, null)
+        assertTrue(assistantGreeting.contains("কলটি মাত্র রিসিভ হয়েছে"))
     }
 }

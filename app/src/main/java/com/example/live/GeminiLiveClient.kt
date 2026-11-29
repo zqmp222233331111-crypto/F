@@ -34,7 +34,8 @@ data class LiveSessionConfig(
     val includeMemoryTools: Boolean,
     val includePhoneControlTools: Boolean,
     val includeGoogleSearch: Boolean,
-    val turnPauseMs: Int = 900
+    val turnPauseMs: Int = 900,
+    val initialGreetingPrompt: String = GeminiLiveClient.DEFAULT_INITIAL_GREETING
 )
 
 /**
@@ -320,7 +321,8 @@ class GeminiLiveClient(
                                             JSONArray().put(
                                                 JSONObject().put(
                                                     "text",
-                                                    "কলটি মাত্র রিসিভ হয়েছে। কোনো যান্ত্রিক ভূমিকা ছাড়াই এখনই তোমার সক্রিয় চরিত্র ও আবেগের ধরন অনুযায়ী একদম জীবন্ত, আন্তরিক মানুষের মতো সংক্ষেপে কথা শুরু করো।"
+                                                    currentConfig?.initialGreetingPrompt?.takeIf { it.isNotBlank() }
+                                                        ?: DEFAULT_INITIAL_GREETING
                                                 )
                                             )
                                         )
@@ -511,5 +513,7 @@ class GeminiLiveClient(
         const val MODEL_RESOURCE = "models/gemini-3.8-live"
         const val LIVE_WS_URL =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+        const val DEFAULT_INITIAL_GREETING =
+            "কলটি মাত্র রিসিভ হয়েছে। কোনো যান্ত্রিক ভূমিকা ছাড়াই এখনই তোমার সক্রিয় চরিত্র ও আবেগের ধরন অনুযায়ী একদম জীবন্ত, আন্তরিক মানুষের মতো সংক্ষেপে কথা শুরু করো।"
     }
 }

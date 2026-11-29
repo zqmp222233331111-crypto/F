@@ -87,7 +87,7 @@ class CallAutoMemorySummarizer(
             existingKeys: List<String>
         ): String {
             val prompt = """
-                You are extracting durable, helpful personal context from a finished voice call so the assistant remembers it on future calls.
+                You are extracting durable, helpful personal context from a finished conversation so the companion remembers it naturally next time.
                 Transcript:
                 $transcript
 
@@ -95,7 +95,7 @@ class CallAutoMemorySummarizer(
 
                 Rules:
                 - NEVER store passwords, OTPs, PINs, bank details, or card numbers.
-                - Return `lastCallSummary`: 1 short Bengali sentence summarizing the main topic, project, or mood of this call so the assistant can naturally follow up next time (empty string if trivial greeting only).
+                - Return `lastCallSummary`: 1 short Bengali sentence summarizing the main topic, project, or mood of this conversation so the companion can naturally follow up next time (do NOT use words like 'ফোন কল' or 'কলে' in the summary; empty string if trivial greeting only).
                 - Return `facts`: 0 to 3 durable user facts/preferences/projects (e.g. key="current_project", value="ইউটিউব শর্টস চ্যানেল নিয়ে কাজ করছেন").
             """.trimIndent()
 

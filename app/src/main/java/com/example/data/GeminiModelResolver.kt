@@ -53,6 +53,27 @@ object GeminiModelResolver {
     }
 
     /**
+     * Prioritizes full-capacity Flash models for complex HTML5 Canvas vector animation coding,
+     * falling back to lite models only if full models are unavailable or rate-limited.
+     */
+    fun codingCandidateModels(): List<String> {
+        val current = cachedWorkingModel.get()
+        val codingOrder = listOf(
+            "gemini-3.8-flash",
+            "gemini-3.7-flash",
+            "gemini-2.5-flash",
+            "gemini-flash-latest",
+            "gemini-3.5-flash-lite"
+        )
+        return buildList {
+            if (!current.isNullOrBlank() && !current.contains("lite", ignoreCase = true)) {
+                add(current)
+            }
+            codingOrder.forEach { if (it !in this) add(it) }
+        }
+    }
+
+    /**
      * Returns the lowest safe thinkingLevel for fast inference on Gemini 3.x models,
      * or null for legacy models that do not accept thinkingLevel.
      */

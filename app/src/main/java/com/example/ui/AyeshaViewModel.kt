@@ -702,6 +702,8 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
 
+            val refinementTarget = if (CartoonVideoSpecResolver.isFollowUpRefinement(trimmed)) previousCartoon else null
+
             viewModelScope.launch {
                 val outcome = cartoon2dGeneratorService.generateCartoon(
                     apiKey = apiKey,
@@ -709,7 +711,7 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
                     aspectSpec = aspectSpec,
                     durationSec = durationSec,
                     outputLanguage = _shortsAnalyzerState.value.outputLanguage,
-                    previousArtifact = previousCartoon,
+                    previousArtifact = refinementTarget,
                     context = getApplication(),
                     enableVoiceAndSfx = current.cartoonVoiceAndSfxEnabled,
                     attachedSfxCues = current.attachedSfxCues,
@@ -734,6 +736,7 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
                                 chatMessages = it.chatMessages + replyMsg
                             )
                         }
+                        exportCartoonToMp4(outcome.artifact.id)
                     }
                     is Cartoon2dOutcome.Failure -> {
                         val errMsg = CreatorChatMessage(
