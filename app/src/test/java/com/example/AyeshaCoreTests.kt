@@ -15,6 +15,7 @@ import com.example.persona.AyeshaMode
 import com.example.persona.AyeshaOutfit
 import com.example.persona.BondStage
 import com.example.persona.DateScenario
+import com.example.persona.OutfitRomanceTier
 import com.example.persona.SystemInstructionBuilder
 import com.example.persona.VoiceCatalog
 import kotlinx.coroutines.test.runTest
@@ -156,6 +157,10 @@ class AyeshaCoreTests {
             assertTrue("${outfit.id} mouth width", outfit.mouthHalfW in 0.03f..0.10f)
         }
 
+        assertEquals(OutfitRomanceTier.BOLD_FIRE, AyeshaOutfit.MAGENTA_HALTER_SAREE.romanceTier)
+        assertEquals(OutfitRomanceTier.PASSIONATE_ALLURE, AyeshaOutfit.ROYAL_BLUE_SAREE.romanceTier)
+        assertEquals(OutfitRomanceTier.INTIMATE_TENDER, AyeshaOutfit.WHITE_FLORAL.romanceTier)
+
         val gfInstruction = SystemInstructionBuilder.build(
             settings = UserSettings(memoryEnabled = true, bondPoints = 100, selectedDateScenarioId = "rainy_evening"),
             mode = AyeshaMode.GIRLFRIEND,
@@ -166,6 +171,9 @@ class AyeshaCoreTests {
         )
         assertTrue(gfInstruction.contains("STRICT ZERO-CALL RULE"))
         assertTrue(gfInstruction.contains("বস"))
+        assertTrue(gfInstruction.contains("BODY-DENIAL COUNTER-CHALLENGE"))
+        assertTrue(gfInstruction.contains("EVERYTHING HAPPENING IS 100% REAL RIGHT NOW"))
+        assertTrue(gfInstruction.contains("OUTFIT ROMANCE INTENSITY"))
         assertTrue(gfInstruction.contains("2X RECIPROCITY RULE"))
         assertTrue(gfInstruction.contains("MUTUAL ATTRACTION"))
         assertTrue(gfInstruction.contains("GIRLFRIEND-STYLE FIGHTING"))

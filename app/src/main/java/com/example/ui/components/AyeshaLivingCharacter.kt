@@ -278,10 +278,10 @@ fun AyeshaLivingCharacter(
                     val speakBounceY = -activeAmp * 0.0075f
 
                     // Romantic local zoom around upper torso & face (outer borders stay 0 displacement!)
-                    val localLeanScale = 1f + leanIntensity * (0.032f + breathPhase * 0.008f + activeAmp * 0.006f)
+                    val localLeanScale = 1f + leanIntensity * (0.042f + breathPhase * 0.011f + activeAmp * 0.008f)
 
                     // Arm & hand conversational motion drivers (clearly visible on phone!)
-                    val speakEnergy = 0.60f + activeAmp * 1.15f + (if (isRomanticMode) 0.22f else 0f)
+                    val speakEnergy = 0.65f + activeAmp * 1.25f + (if (isRomanticMode) 0.28f else 0f)
                     val armSin = sin(armCycle.toDouble()).toFloat()
                     val armCos = cos(armCycle.toDouble()).toFloat()
                     val armPulse = sin((armCycle * 1.5f + 0.8f).toDouble()).toFloat()

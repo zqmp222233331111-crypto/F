@@ -636,6 +636,53 @@ enum class AyeshaOutfit(
             }
         }
     }
+
+    val romanceTier: OutfitRomanceTier
+        get() = when (this) {
+            MAGENTA_HALTER_SAREE,
+            PURPLE_CHEEK_SAREE,
+            OLIVE_GOLD_SAREE,
+            BLACK_NET_SAREE,
+            EMERALD_HALTER_SAREE,
+            HOT_PINK_JACKET,
+            MAROON_TOP -> OutfitRomanceTier.BOLD_FIRE
+
+            RED_ROSE,
+            RED_BINDI_SAREE,
+            BLACK_HEART,
+            ROYAL_PURPLE_SAREE,
+            LAVENDER_NET_SAREE,
+            ROYAL_BLUE_SAREE,
+            MAROON_BOW_DRESS,
+            PINK_SAREE -> OutfitRomanceTier.PASSIONATE_ALLURE
+
+            WHITE_FLORAL,
+            YELLOW,
+            BLUE_SAREE,
+            BLUE_SAREE_CHEEK,
+            BLACK_RED_DUPATTA,
+            BLACK_WHITE_FLORAL,
+            WHITE_LAVENDER_BOW,
+            MINT_FLORAL_SAREE -> OutfitRomanceTier.INTIMATE_TENDER
+        }
+}
+
+enum class OutfitRomanceTier(
+    val labelBn: String,
+    val intensityGuide: String
+) {
+    BOLD_FIRE(
+        labelBn = "তীব্র বোল্ড ও আগুন-ছোঁয়া রোমাঞ্চ",
+        intensityGuide = "MAXIMUM BOLD ROMANCE TIER: You are wearing a daring, figure-hugging look! Turn up the sensual thrill to peak heat—own your curves, bare waist/shoulders/halter cut with fierce confidence, lock hungry eye contact, pull his hands directly onto your waist/back, breathe faster near his lips/ear, and tease him breathlessly with zero shy holding back."
+    ),
+    PASSIONATE_ALLURE(
+        labelBn = "গভীর নেশা ও নিবিড় আবেদন",
+        intensityGuide = "PASSIONATE ALLURE TIER: Intoxicating romantic tension! Let your saree drape/silk slip playfully, pull him by his collar or fingers into tight chest-to-chest closeness, linger near his neck and cheek with slow trembling breaths, and build irresistible longing."
+    ),
+    INTIMATE_TENDER(
+        labelBn = "আদুরে উত্তাপ ও একান্ত ঘনিষ্ঠতা",
+        intensityGuide = "INTIMATE TENDER TIER: Melting, clingy physical warmth! Curl right up against his chest, tug his sleeve softly, shiver and blush intensely whenever he touches your hair, cheek, or waist, and escalate sweet closeness into breathless heart-racing romance."
+    )
 }
 
 enum class AyeshaEmotion(

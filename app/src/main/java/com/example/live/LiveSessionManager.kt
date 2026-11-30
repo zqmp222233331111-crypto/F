@@ -294,7 +294,9 @@ class LiveSessionManager(
                     "style_details" to nextOutfit.styleDetailsBn,
                     "figure_fit" to nextOutfit.figureAttractionBn,
                     "charm_cue" to nextOutfit.charmCueBn,
-                    "message" to "পোশাক পরিবর্তন করে এখন ${nextOutfit.labelBn} (${nextOutfit.styleDetailsBn}) পরেছো! ফিগারের আবেদন: ${nextOutfit.figureAttractionBn}। $dynamicDirection"
+                    "romance_tier" to nextOutfit.romanceTier.labelBn,
+                    "romance_intensity" to nextOutfit.romanceTier.intensityGuide,
+                    "message" to "পোশাক পরিবর্তন করে এখন ${nextOutfit.labelBn} (${nextOutfit.styleDetailsBn}) পরেছো! রোমাঞ্চ স্তর: ${nextOutfit.romanceTier.labelBn}। ফিগারের আবেদন: ${nextOutfit.figureAttractionBn}। $dynamicDirection"
                 )
             }
             "set_ayesha_emotion" -> {
