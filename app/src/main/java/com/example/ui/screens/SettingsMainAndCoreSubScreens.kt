@@ -83,8 +83,6 @@ enum class SettingsSubPage(val titleBn: String) {
     VOICE("কণ্ঠ ও নমুনা"),
     PERSONA("ব্যক্তিত্ব ও চরিত্র"),
     MEMORY("স্মৃতি ব্যবস্থাপনা"),
-    PHONE_CONTROL("ফোন নিয়ন্ত্রণ"),
-    SAFETY("নিরাপত্তা ও ব্লকলিস্ট"),
     PERMISSIONS_BATTERY("পারমিশন ও ব্যাটারি"),
     THEME_ABOUT("থিম ও তথ্য")
 }
@@ -150,32 +148,16 @@ fun SettingsHomeScreen(
                     onClick = { onOpenSubPage(SettingsSubPage.MEMORY) }
                 )
                 SettingsGroupItem(
-                    icon = AyeshaIcons.PhoneAndroid,
-                    title = "৫. ফোন নিয়ন্ত্রণ",
-                    subtitle = if (settings.phoneControlMasterEnabled) "প্রধান সুইচ চালু" else "বন্ধ আছে",
-                    accent = if (settings.phoneControlMasterEnabled) TealSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
-                    testTag = "settings_card_phone_control",
-                    onClick = { onOpenSubPage(SettingsSubPage.PHONE_CONTROL) }
-                )
-                SettingsGroupItem(
-                    icon = AyeshaIcons.Security,
-                    title = "৬. নিরাপত্তা",
-                    subtitle = "অনুমতি নিশ্চিতকরণ ও ব্লক করা অ্যাপ",
-                    accent = AmberWarning,
-                    testTag = "settings_card_safety",
-                    onClick = { onOpenSubPage(SettingsSubPage.SAFETY) }
-                )
-                SettingsGroupItem(
                     icon = AyeshaIcons.BatterySaver,
-                    title = "৭. পারমিশন ও ব্যাটারি",
-                    subtitle = "অনুমতির অবস্থা ও Samsung নির্দেশিকা",
+                    title = "৫. পারমিশন ও ব্যাটারি",
+                    subtitle = "মাইক্রোফোন, ক্যামেরা ও নোটিফিকেশন",
                     accent = TealSuccess,
                     testTag = "settings_card_permissions",
                     onClick = { onOpenSubPage(SettingsSubPage.PERMISSIONS_BATTERY) }
                 )
                 SettingsGroupItem(
                     icon = AyeshaIcons.Palette,
-                    title = "৮. থিম ও তথ্য",
+                    title = "৬. থিম ও তথ্য",
                     subtitle = "রঙ: ${settings.accentTheme.labelBn}, সাহায্য ও ডেটা মুছুন",
                     accent = MaterialTheme.colorScheme.primary,
                     testTag = "settings_card_theme",
@@ -359,9 +341,13 @@ fun SettingsConnectionSubScreen(
 @Composable
 fun SettingsVoiceSubScreen(
     selectedVoice: String,
+    voicePitch: Float,
+    voiceSpeed: Float,
     playingVoiceName: String?,
     sampleError: String?,
     onSelectVoice: (String) -> Unit,
+    onSetVoicePitch: (Float) -> Unit,
+    onSetVoiceSpeed: (Float) -> Unit,
     onPlaySample: (VoiceOption) -> Unit,
     onBack: () -> Unit
 ) {
@@ -386,6 +372,80 @@ fun SettingsVoiceSubScreen(
                     AyeshaCard(highlightBorder = RoseDanger) {
                         Text(sampleError, color = RoseDanger, style = MaterialTheme.typography.bodyMedium)
                     }
+                }
+
+                AyeshaCard(highlightBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "নিজের মতো কণ্ঠ টিউনিং",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "বাড়তি কোনো সাবস্ক্রিপশন ছাড়াই অ্যাপের ভেতরে কণ্ঠের সুর ও গতি নিজের মতো সাজান",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                onSetVoicePitch(1.0f)
+                                onSetVoiceSpeed(1.0f)
+                            }
+                        ) {
+                            Text("রিসেট")
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val presets = listOf(
+                            Triple("স্বাভাবিক", 1.0f, 1.0f),
+                            Triple("মিষ্টি ও আদুরে", 1.08f, 0.96f),
+                            Triple("গভীর ও উষ্ণ", 0.92f, 0.94f),
+                            Triple("চঞ্চল ও প্রাণবন্ত", 1.05f, 1.08f)
+                        )
+                        items(presets, key = { it.first }) { (label, p, s) ->
+                            val isSelected = kotlin.math.abs(voicePitch - p) < 0.02f &&
+                                kotlin.math.abs(voiceSpeed - s) < 0.02f
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    onSetVoicePitch(p)
+                                    onSetVoiceSpeed(s)
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "কণ্ঠের সুর / পিচ: ${(voicePitch * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Slider(
+                        value = voicePitch,
+                        onValueChange = onSetVoicePitch,
+                        valueRange = 0.85f..1.18f,
+                        modifier = Modifier.testTag("voice_pitch_slider")
+                    )
+
+                    Text(
+                        text = "কথার গতি: ${(voiceSpeed * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Slider(
+                        value = voiceSpeed,
+                        onValueChange = onSetVoiceSpeed,
+                        valueRange = 0.88f..1.15f,
+                        modifier = Modifier.testTag("voice_speed_slider")
+                    )
                 }
 
                 Text(

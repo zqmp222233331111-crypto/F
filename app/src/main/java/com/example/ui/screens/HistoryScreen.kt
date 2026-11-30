@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,7 +36,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.data.AyeshaRepository
 import com.example.data.db.CallHistoryEntity
 import com.example.ui.components.AyeshaBackground
 import com.example.ui.components.AyeshaCard
@@ -46,7 +44,6 @@ import com.example.ui.components.StatusBadge
 import com.example.ui.components.formatDurationBn
 import com.example.ui.theme.NavySurfaceHigh
 import com.example.ui.theme.RoseDanger
-import com.example.ui.theme.TealSuccess
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -187,9 +184,6 @@ private fun HistoryItemCard(
     onDelete: () -> Unit
 ) {
     val isVideo = entry.callType == "VIDEO"
-    val actions = remember(entry.actionsJson) {
-        AyeshaRepository.parseActionsJson(entry.actionsJson)
-    }
     val timeText = remember(entry.timestamp) {
         SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(entry.timestamp))
     }
@@ -225,34 +219,6 @@ private fun HistoryItemCard(
                     contentDescription = "মুছুন",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-        }
-
-        if (actions.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "ফোন নিয়ন্ত্রণের কাজসমূহ:",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(6.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                actions.forEach { act ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (act.success) Icons.Default.CheckCircle else AyeshaIcons.Error,
-                            contentDescription = null,
-                            tint = if (act.success) TealSuccess else RoseDanger,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "${act.action}: ${act.detail}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (act.success) MaterialTheme.colorScheme.onSurface else RoseDanger
-                        )
-                    }
-                }
             }
         }
     }

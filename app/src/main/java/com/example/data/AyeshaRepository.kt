@@ -1,20 +1,10 @@
 package com.example.data
 
 import com.example.data.db.AyeshaDatabase
-import com.example.data.db.BlockedAppEntity
 import com.example.data.db.CallHistoryEntity
-import com.example.data.db.CreatorAuditEntity
 import com.example.data.db.CustomCharacterEntity
 import com.example.data.db.MemoryEntity
 import kotlinx.coroutines.flow.Flow
-import org.json.JSONArray
-import org.json.JSONObject
-
-data class ActionLogItem(
-    val action: String,
-    val detail: String,
-    val success: Boolean
-)
 
 class AyeshaRepository(
     private val db: AyeshaDatabase,
@@ -25,39 +15,6 @@ class AyeshaRepository(
     val customCharacters: Flow<List<CustomCharacterEntity>> =
         db.customCharacterDao().observeAllCharacters()
     val callHistory: Flow<List<CallHistoryEntity>> = db.callHistoryDao().observeAllHistory()
-    val blockedApps: Flow<List<BlockedAppEntity>> = db.blockedAppDao().observeAll()
-    val creatorAudits: Flow<List<CreatorAuditEntity>> = db.creatorAuditDao().observeAllAudits()
-
-    suspend fun ensureDefaultBlockedAppsSeeded() {
-        if (db.blockedAppDao().getAll().isEmpty()) {
-            val defaults = SensitiveDataFilter.defaultBlockedApps.map { (pkg, name) ->
-                BlockedAppEntity(packageName = pkg, displayName = name, isDefaultBlocked = true)
-            }
-            db.blockedAppDao().upsertAll(defaults)
-        }
-    }
-
-    suspend fun getBlockedPackagesSet(): Set<String> {
-        ensureDefaultBlockedAppsSeeded()
-        return db.blockedAppDao().getAll().map { it.packageName }.toSet()
-    }
-
-    suspend fun addBlockedApp(packageName: String, displayName: String) {
-        val cleanPkg = packageName.trim()
-        if (cleanPkg.isNotEmpty()) {
-            db.blockedAppDao().upsert(
-                BlockedAppEntity(
-                    packageName = cleanPkg,
-                    displayName = displayName.trim().ifEmpty { cleanPkg },
-                    isDefaultBlocked = false
-                )
-            )
-        }
-    }
-
-    suspend fun removeBlockedApp(packageName: String) {
-        db.blockedAppDao().delete(packageName)
-    }
 
     fun observeMemoriesForCharacter(characterId: String): Flow<List<MemoryEntity>> =
         db.memoryDao().observeMemoriesForCharacter(characterId)
@@ -121,19 +78,8 @@ class AyeshaRepository(
         callType: String,
         durationSeconds: Long,
         modeName: String,
-        characterName: String,
-        actions: List<ActionLogItem>
+        characterName: String
     ) {
-        val jsonArray = JSONArray()
-        actions.forEach { item ->
-            jsonArray.put(
-                JSONObject().apply {
-                    put("action", item.action)
-                    put("detail", item.detail)
-                    put("success", item.success)
-                }
-            )
-        }
         db.callHistoryDao().insert(
             CallHistoryEntity(
                 timestamp = System.currentTimeMillis(),
@@ -141,7 +87,7 @@ class AyeshaRepository(
                 durationSeconds = durationSeconds,
                 modeName = modeName,
                 characterName = characterName,
-                actionsJson = jsonArray.toString()
+                actionsJson = "[]"
             )
         )
     }
@@ -154,49 +100,11 @@ class AyeshaRepository(
         db.callHistoryDao().deleteAll()
     }
 
-    suspend fun insertCreatorAudit(audit: CreatorAuditEntity): Long =
-        db.creatorAuditDao().insert(audit)
-
-    suspend fun getRecentCreatorAudits(limit: Int = 10): List<CreatorAuditEntity> =
-        db.creatorAuditDao().getRecentAudits(limit.coerceIn(1, 30))
-
-    suspend fun deleteCreatorAudit(id: Long) {
-        db.creatorAuditDao().deleteById(id)
-    }
-
-    suspend fun deleteAllCreatorAudits() {
-        db.creatorAuditDao().deleteAll()
-    }
-
     suspend fun deleteAllAppData() {
         keystoreManager.clearApiKey()
         db.memoryDao().deleteAll()
         db.customCharacterDao().deleteAll()
         db.callHistoryDao().deleteAll()
-        db.blockedAppDao().deleteAll()
-        db.creatorAuditDao().deleteAll()
         settingsRepository.resetAll()
-    }
-
-    companion object {
-        fun parseActionsJson(actionsJson: String): List<ActionLogItem> {
-            return try {
-                val arr = JSONArray(actionsJson)
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.getJSONObject(i)
-                        add(
-                            ActionLogItem(
-                                action = obj.optString("action"),
-                                detail = obj.optString("detail"),
-                                success = obj.optBoolean("success", false)
-                            )
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
     }
 }

@@ -1,12 +1,6 @@
 package com.example.ui.screens
 
-import android.app.Activity
-import android.content.Context
-import android.content.Intent
-import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -23,20 +17,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,7 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -60,9 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.control.PhoneControlUiState
 import com.example.live.AudioRoute
-import com.example.live.CallForegroundService
 import com.example.live.LiveCallStatus
 import com.example.live.LiveCallUiState
 import com.example.ui.components.AyeshaCard
@@ -82,31 +69,15 @@ import java.util.concurrent.Executors
 @Composable
 fun AudioCallScreen(
     callState: LiveCallUiState,
-    phoneControlState: PhoneControlUiState,
     onToggleMute: () -> Unit,
     onCycleAudioRoute: () -> Unit,
-    onStopTask: () -> Unit,
-    onResolveConfirmation: (Boolean) -> Unit,
     onEndCall: () -> Unit
 ) {
     BackHandler { onEndCall() }
-    val context = LocalContext.current
-    val screenShareLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        if (res.resultCode == Activity.RESULT_OK && res.data != null) {
-            val intent = Intent(context, CallForegroundService::class.java).apply {
-                action = CallForegroundService.ACTION_START_SCREEN_SHARE
-                putExtra(CallForegroundService.EXTRA_PROJECTION_CODE, res.resultCode)
-                putExtra(CallForegroundService.EXTRA_PROJECTION_DATA, res.data)
-            }
-            ContextCompat.startForegroundService(context, intent)
-        }
-    }
 
     val topScrim = remember {
         Brush.verticalGradient(
-            colors = listOf(Color(0xCC060410), Color(0x66060410), Color.Transparent)
+            colors = listOf(Color(0xCC060410), Color(0x55060410), Color.Transparent)
         )
     }
     val bottomScrim = remember {
@@ -120,7 +91,7 @@ fun AudioCallScreen(
             .fillMaxSize()
             .background(Color(0xFF060410))
     ) {
-        // 1. Large living character background (default white-black floral dress, switches live on request)
+        // 1. Full unobstructed living character portrait
         AyeshaLivingCharacter(
             outfit = callState.currentOutfit,
             emotion = callState.currentEmotion,
@@ -136,69 +107,75 @@ fun AudioCallScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(210.dp)
+                .height(190.dp)
                 .align(Alignment.TopCenter)
                 .background(topScrim)
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(250.dp)
+                .height(220.dp)
                 .align(Alignment.BottomCenter)
                 .background(bottomScrim)
         )
 
-        // 2. Center glowing orb kept directly over character view as a translucent luminous overlay
-        AyeshaOrb(
-            state = OrbVisualState.fromCallStatus(callState.status),
-            amplitude = callState.orbAmplitude,
-            size = 215.dp,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .offset(y = 66.dp)
-                .graphicsLayer { alpha = 0.56f }
-                .testTag("audio_call_orb")
-        )
-
-        // 3. Preserved Top Status Badges & Bottom Call Controls
+        // 2. Top HUD (compact corner orb on left + status badges) & Bottom Call Controls
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = callState.characterName,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = NavyDeep.copy(alpha = 0.62f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.52f))
                 ) {
-                    StatusBadge(label = callState.modeTitleBn, color = MaterialTheme.colorScheme.primary)
-                    StatusBadge(
-                        label = formatDurationBn(callState.elapsedSeconds),
-                        color = TealSuccess
+                    AyeshaOrb(
+                        state = OrbVisualState.fromCallStatus(callState.status),
+                        amplitude = callState.orbAmplitude,
+                        size = 64.dp,
+                        modifier = Modifier
+                            .padding(3.dp)
+                            .testTag("audio_call_orb")
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                StatusBadge(
-                    label = callState.status.labelBn,
-                    color = when (callState.status) {
-                        LiveCallStatus.LISTENING -> TealSuccess
-                        LiveCallStatus.SPEAKING -> MaterialTheme.colorScheme.secondary
-                        LiveCallStatus.ERROR -> RoseDanger
-                        else -> AmberWarning
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = callState.characterName,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusBadge(label = callState.modeTitleBn, color = MaterialTheme.colorScheme.primary)
+                        StatusBadge(
+                            label = formatDurationBn(callState.elapsedSeconds),
+                            color = TealSuccess
+                        )
                     }
-                )
-                if (callState.isScreenSharing) {
-                    Spacer(Modifier.height(6.dp))
-                    StatusBadge(label = "স্ক্রিন শেয়ার চলছে", color = AmberWarning)
+                    StatusBadge(
+                        label = callState.status.labelBn,
+                        color = when (callState.status) {
+                            LiveCallStatus.LISTENING -> TealSuccess
+                            LiveCallStatus.SPEAKING -> MaterialTheme.colorScheme.secondary
+                            LiveCallStatus.ERROR -> RoseDanger
+                            else -> AmberWarning
+                        }
+                    )
                 }
             }
 
@@ -216,12 +193,6 @@ fun AudioCallScreen(
                         )
                     }
                 }
-
-                PhoneControlCallOverlayCards(
-                    phoneControlState = phoneControlState,
-                    onStopTask = onStopTask,
-                    onResolveConfirmation = onResolveConfirmation
-                )
 
                 Row(
                     modifier = Modifier
@@ -254,26 +225,6 @@ fun AudioCallScreen(
                         activeColor = TealSuccess,
                         testTag = "call_audio_route_button",
                         onClick = onCycleAudioRoute
-                    )
-
-                    CallCircleButton(
-                        icon = if (callState.isScreenSharing) AyeshaIcons.StopScreenShare else AyeshaIcons.PresentToAll,
-                        label = if (callState.isScreenSharing) "শেয়ার বন্ধ" else "স্ক্রিন",
-                        active = callState.isScreenSharing,
-                        activeColor = TealSuccess,
-                        testTag = "audio_screen_share",
-                        onClick = {
-                            if (callState.isScreenSharing) {
-                                context.startService(
-                                    Intent(context, CallForegroundService::class.java).setAction(
-                                        CallForegroundService.ACTION_STOP_SCREEN_SHARE
-                                    )
-                                )
-                            } else {
-                                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                                screenShareLauncher.launch(mpm.createScreenCaptureIntent())
-                            }
-                        }
                     )
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -309,34 +260,17 @@ fun AudioCallScreen(
 @Composable
 fun VideoCallScreen(
     callState: LiveCallUiState,
-    phoneControlState: PhoneControlUiState,
     onSubmitCameraFrame: (androidx.camera.core.ImageProxy) -> Unit,
     onToggleCamera: () -> Unit,
     onSwitchCamera: () -> Unit,
     onToggleMute: () -> Unit,
-    onStopTask: () -> Unit,
-    onResolveConfirmation: (Boolean) -> Unit,
     onEndCall: () -> Unit
 ) {
     BackHandler { onEndCall() }
-    val context = LocalContext.current
     var isCharacterExpanded by remember { mutableStateOf(false) }
 
-    val screenShareLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        if (res.resultCode == Activity.RESULT_OK && res.data != null) {
-            val intent = Intent(context, CallForegroundService::class.java).apply {
-                action = CallForegroundService.ACTION_START_SCREEN_SHARE
-                putExtra(CallForegroundService.EXTRA_PROJECTION_CODE, res.resultCode)
-                putExtra(CallForegroundService.EXTRA_PROJECTION_DATA, res.data)
-            }
-            ContextCompat.startForegroundService(context, intent)
-        }
-    }
-
     // Keep CameraX mounted cleanly across PiP <-> Fullscreen swaps without unbinding frames
-    val userCameraView = remember(callState.isCameraOn, callState.isFrontCamera, callState.isScreenSharing) {
+    val userCameraView = remember(callState.isCameraOn, callState.isFrontCamera) {
         movableContentOf { compact: Boolean ->
             if (callState.isCameraOn) {
                 CameraXPreviewLayer(
@@ -363,9 +297,7 @@ fun VideoCallScreen(
                             modifier = Modifier.size(if (compact) 26.dp else 44.dp)
                         )
                         Text(
-                            text = if (callState.isScreenSharing) "স্ক্রিন শেয়ার চলছে"
-                            else if (compact) "ক্যামেরা বন্ধ"
-                            else "ক্যামেরা বন্ধ আছে",
+                            text = if (compact) "ক্যামেরা বন্ধ" else "ক্যামেরা বন্ধ আছে",
                             style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.titleMedium,
                             color = Color.White.copy(alpha = 0.8f),
                             textAlign = TextAlign.Center
@@ -397,7 +329,7 @@ fun VideoCallScreen(
             userCameraView(false)
         }
 
-        // Top HUD: Left = Status badge + moved Orb | Right = WhatsApp/imo PiP preview card
+        // Top HUD: Left = Status badge + compact Orb | Right = PiP preview card
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -425,7 +357,6 @@ fun VideoCallScreen(
                     }
                 }
 
-                // Pink-purple Orb moved to LEFT side
                 Surface(
                     shape = CircleShape,
                     color = NavyDeep.copy(alpha = 0.62f),
@@ -441,15 +372,11 @@ fun VideoCallScreen(
                     )
                 }
 
-                if (callState.isScreenSharing) {
-                    StatusBadge(label = "স্ক্রিন শেয়ার চলছে", color = AmberWarning)
-                }
                 if (callState.errorMessageBn != null) {
                     StatusBadge(label = callState.errorMessageBn, color = RoseDanger)
                 }
             }
 
-            // WhatsApp/imo-style PiP corner frame on the RIGHT (tap to expand / swap!)
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = Color(0xFF0A0716),
@@ -477,7 +404,7 @@ fun VideoCallScreen(
             }
         }
 
-        // Bottom Controls + Task Cards (unchanged)
+        // Bottom Controls
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -487,12 +414,6 @@ fun VideoCallScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            PhoneControlCallOverlayCards(
-                phoneControlState = phoneControlState,
-                onStopTask = onStopTask,
-                onResolveConfirmation = onResolveConfirmation
-            )
-
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = NavyDeep.copy(alpha = 0.86f),
@@ -529,25 +450,6 @@ fun VideoCallScreen(
                         testTag = "video_toggle_mute",
                         onClick = onToggleMute
                     )
-                    CallCircleButton(
-                        icon = if (callState.isScreenSharing) AyeshaIcons.StopScreenShare else AyeshaIcons.PresentToAll,
-                        label = if (callState.isScreenSharing) "শেয়ার বন্ধ" else "স্ক্রিন",
-                        active = callState.isScreenSharing,
-                        activeColor = TealSuccess,
-                        testTag = "video_screen_share",
-                        onClick = {
-                            if (callState.isScreenSharing) {
-                                context.startService(
-                                    Intent(context, CallForegroundService::class.java).setAction(
-                                        CallForegroundService.ACTION_STOP_SCREEN_SHARE
-                                    )
-                                )
-                            } else {
-                                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                                screenShareLauncher.launch(mpm.createScreenCaptureIntent())
-                            }
-                        }
-                    )
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(
@@ -565,90 +467,6 @@ fun VideoCallScreen(
                         Spacer(Modifier.height(4.dp))
                         Text("শেষ", style = MaterialTheme.typography.labelMedium)
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PhoneControlCallOverlayCards(
-    phoneControlState: PhoneControlUiState,
-    onStopTask: () -> Unit,
-    onResolveConfirmation: (Boolean) -> Unit
-) {
-    phoneControlState.pendingConfirmation?.let { pending ->
-        AyeshaCard(highlightBorder = AmberWarning) {
-            Text(
-                text = pending.titleBn,
-                style = MaterialTheme.typography.titleMedium,
-                color = AmberWarning
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = pending.descriptionBn,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = { onResolveConfirmation(true) },
-                    colors = ButtonDefaults.buttonColors(containerColor = TealSuccess),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("confirm_action_approve")
-                ) {
-                    Text("অনুমতি দিন")
-                }
-                OutlinedButton(
-                    onClick = { onResolveConfirmation(false) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("confirm_action_cancel")
-                ) {
-                    Text("বাতিল করুন")
-                }
-            }
-        }
-    }
-
-    if (phoneControlState.isTaskRunning) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = NavySurfaceHigh.copy(alpha = 0.95f),
-            border = BorderStroke(1.dp, RoseDanger.copy(alpha = 0.7f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = phoneControlState.activeTaskDescription.ifBlank { "ফোন নিয়ন্ত্রণ কাজ চলছে..." },
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = "ধাপ ${phoneControlState.stepCount}/${phoneControlState.maxSteps}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Button(
-                    onClick = onStopTask,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = RoseDanger,
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("stop_task_red_button")
-                ) {
-                    Icon(AyeshaIcons.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("থামো", fontWeight = FontWeight.Bold)
                 }
             }
         }

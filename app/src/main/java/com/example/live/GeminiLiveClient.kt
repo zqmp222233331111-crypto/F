@@ -32,9 +32,7 @@ data class LiveSessionConfig(
     val voiceName: String,
     val systemInstruction: String,
     val includeMemoryTools: Boolean,
-    val includePhoneControlTools: Boolean,
-    val includeGoogleSearch: Boolean,
-    val turnPauseMs: Int = 900,
+    val turnPauseMs: Int = 850,
     val initialGreetingPrompt: String = GeminiLiveClient.DEFAULT_INITIAL_GREETING
 )
 
@@ -254,9 +252,7 @@ class GeminiLiveClient(
             )
 
         val tools = LiveToolDeclarations.buildToolsArray(
-            includeMemoryTools = config.includeMemoryTools,
-            includePhoneControlTools = config.includePhoneControlTools,
-            includeGoogleSearch = config.includeGoogleSearch
+            includeMemoryTools = config.includeMemoryTools
         )
         if (tools.length() > 0) {
             setup.put("tools", tools)

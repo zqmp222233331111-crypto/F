@@ -112,20 +112,20 @@ fun HomeScreen(
 
     // Inline custom character draft state on HomeScreen so clicking "কাস্টম" immediately shows an editable 10,000-char writing box
     var draftName by remember { mutableStateOf("আয়শা") }
-    var draftRole by remember { mutableStateOf("বন্ধু") }
+    var draftRole by remember { mutableStateOf("প্রিয়তমা") }
     var draftCallUserAs by remember { mutableStateOf("") }
     var draftDescription by remember { mutableStateOf("") }
 
     LaunchedEffect(activeCustomChar?.id, activeCustomChar?.name, activeCustomChar?.relationshipRole, activeCustomChar?.callUserAs, activeCustomChar?.description) {
         draftName = activeCustomChar?.name ?: "আয়শা"
-        draftRole = activeCustomChar?.relationshipRole ?: "বন্ধু"
+        draftRole = activeCustomChar?.relationshipRole ?: "প্রিয়তমা"
         draftCallUserAs = activeCustomChar?.callUserAs ?: ""
         draftDescription = (activeCustomChar?.description ?: "").take(MAX_CUSTOM_DESCRIPTION_CHARS)
     }
 
     val hasUnsavedCustomChanges = activeMode == AyeshaMode.CUSTOM && (
         draftName.trim() != (activeCustomChar?.name ?: "আয়শা") ||
-            draftRole.trim() != (activeCustomChar?.relationshipRole ?: "বন্ধু") ||
+            draftRole.trim() != (activeCustomChar?.relationshipRole ?: "প্রিয়তমা") ||
             draftCallUserAs.trim() != (activeCustomChar?.callUserAs ?: "") ||
             draftDescription.trim() != (activeCustomChar?.description ?: "")
         )
@@ -138,7 +138,7 @@ fun HomeScreen(
             onSaveCustomCharacter(
                 activeCustomChar?.id,
                 draftName.ifBlank { "আয়শা" },
-                draftRole.ifBlank { "বন্ধু" },
+                draftRole.ifBlank { "প্রিয়তমা" },
                 draftCallUserAs,
                 activeCustomChar?.language ?: settings.preferredLanguage,
                 activeCustomChar?.voiceName ?: settings.selectedVoice,
@@ -254,9 +254,7 @@ fun HomeScreen(
                         )
                     }
 
-                    if (settings.phoneControlMasterEnabled) {
-                        StatusBadge(label = "ফোন নিয়ন্ত্রণ চালু", color = TealSuccess)
-                    } else if (!isKeyVerified) {
+                    if (!isKeyVerified) {
                         StatusBadge(label = "কী প্রয়োজন", color = AmberWarning)
                     }
                 }
@@ -279,9 +277,9 @@ fun HomeScreen(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = if (isKeyVerified) {
-                        "কথা বলতে নিচের অডিও বা ভিডিও কল চাপুন"
+                        "লাইভ ভয়েস বা ভিডিওতে কথা বলতে নিচের বোতাম চাপুন"
                     } else {
-                        "কল শুরু করতে প্রথমে যাচাইকৃত Gemini API কী যোগ করুন"
+                        "শুরু করতে প্রথমে যাচাইকৃত Gemini API কী যোগ করুন"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -375,27 +373,15 @@ fun HomeScreen(
                 }
 
                 val orderedModes = remember {
-                    listOf(
-                        AyeshaMode.ASSISTANT,
-                        AyeshaMode.FRIEND,
-                        AyeshaMode.ISLAMIC,
-                        AyeshaMode.CUSTOM,
-                        AyeshaMode.FUN_COMPANION,
-                        AyeshaMode.TEACHER,
-                        AyeshaMode.ENGLISH_PRACTICE,
-                        AyeshaMode.MOTIVATOR,
-                        AyeshaMode.STORYTELLER,
-                        AyeshaMode.QUIZ_RIDDLE,
-                        AyeshaMode.GIRLFRIEND,
-                        AyeshaMode.WIFE,
-                        AyeshaMode.BOYFRIEND
-                    )
+                    AyeshaMode.entries.toList()
                 }
 
                 LazyRow(
                     contentPadding = PaddingValues(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_mode_chips_row")
                 ) {
                     items(orderedModes, key = { it.id }) { mode ->
                         val selected = activeMode == mode
@@ -549,7 +535,7 @@ fun HomeScreen(
                                     onSaveCustomCharacter(
                                         activeCustomChar?.id,
                                         draftName.ifBlank { "আয়শা" },
-                                        draftRole.ifBlank { "বন্ধু" },
+                                        draftRole.ifBlank { "প্রিয়তমা" },
                                         draftCallUserAs,
                                         activeCustomChar?.language ?: settings.preferredLanguage,
                                         activeCustomChar?.voiceName ?: settings.selectedVoice,
@@ -581,7 +567,7 @@ fun HomeScreen(
                                     dialogInitialChar = (activeCustomChar ?: CustomCharacterEntity(
                                         id = "",
                                         name = draftName.ifBlank { "আয়শা" },
-                                        relationshipRole = draftRole.ifBlank { "বন্ধু" },
+                                        relationshipRole = draftRole.ifBlank { "প্রিয়তমা" },
                                         callUserAs = draftCallUserAs,
                                         language = settings.preferredLanguage,
                                         voiceName = settings.selectedVoice,
@@ -609,47 +595,6 @@ fun HomeScreen(
                         ) {
                             Text("সব কাস্টম চরিত্র ম্যানেজ করুন")
                         }
-                    }
-                }
-
-                if (activeMode == AyeshaMode.ISLAMIC) {
-                    Spacer(Modifier.height(10.dp))
-                    AyeshaCard(highlightBorder = TealSuccess.copy(alpha = 0.55f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(AyeshaIcons.AutoAwesome, contentDescription = null, tint = TealSuccess)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "ইসলামিক মোড সক্রিয় • Google Search গ্রাউন্ডিং চালু",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = TealSuccess
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "সালাম দিয়ে শুরু হবে, নির্ভরযোগ্য রেফারেন্স যাচাই করে জানাবে এবং ব্যক্তিগত মাসায়েলের জন্য আলেমের পরামর্শ নেওয়ার উৎসাহ দেবে।",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                if (settings.phoneControlMasterEnabled) {
-                    Spacer(Modifier.height(10.dp))
-                    AyeshaCard(highlightBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(AyeshaIcons.PhoneAndroid, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "ফোন নিয়ন্ত্রণ সক্রিয় আছে",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "কল চলাকালে বললেই অ্যাপ খোলা, ট্যাপ, স্ক্রল ও টাইপ করতে পারবে। কাজের সময় যেকোনো মুহূর্তে 'থামো' বলুন।",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
 

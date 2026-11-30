@@ -3,6 +3,7 @@ package com.example.live
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.PlaybackParams
 import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +47,9 @@ class VoiceSamplePlayer {
         scope: CoroutineScope,
         apiKey: String,
         voiceName: String,
-        isMaleVoice: Boolean
+        isMaleVoice: Boolean,
+        voicePitch: Float = 1.0f,
+        voiceSpeed: Float = 1.0f
     ) {
         stop()
         _sampleError.value = null
@@ -164,7 +167,7 @@ class VoiceSamplePlayer {
                         webSocket.close(1000, "Sample complete")
                         val audioBytes = pcmBuffer.toByteArray()
                         scope.launch(Dispatchers.IO) {
-                            playPcmBuffer(audioBytes, voiceName)
+                            playPcmBuffer(audioBytes, voiceName, voicePitch, voiceSpeed)
                         }
                     }
                 } catch (_: Exception) {
@@ -178,7 +181,12 @@ class VoiceSamplePlayer {
         })
     }
 
-    private fun playPcmBuffer(audioBytes: ByteArray, voiceName: String) {
+    private fun playPcmBuffer(
+        audioBytes: ByteArray,
+        voiceName: String,
+        voicePitch: Float = 1.0f,
+        voiceSpeed: Float = 1.0f
+    ) {
         if (audioBytes.isEmpty()) {
             _playingVoiceName.value = null
             return
@@ -208,8 +216,19 @@ class VoiceSamplePlayer {
                 .build()
             activeTrack = track
             track.play()
+            val safePitch = voicePitch.coerceIn(0.85f, 1.18f)
+            val safeSpeed = voiceSpeed.coerceIn(0.88f, 1.15f)
+            if (safePitch != 1.0f || safeSpeed != 1.0f) {
+                try {
+                    track.playbackParams = PlaybackParams()
+                        .setPitch(safePitch)
+                        .setSpeed(safeSpeed)
+                } catch (_: Exception) {
+                }
+            }
             track.write(audioBytes, 0, audioBytes.size)
-            val durationMs = (audioBytes.size.toLong() * 1000L) / (LiveAudioEngine.OUTPUT_SAMPLE_RATE * 2L)
+            val rawDurationMs = (audioBytes.size.toLong() * 1000L) / (LiveAudioEngine.OUTPUT_SAMPLE_RATE * 2L)
+            val durationMs = (rawDurationMs / safeSpeed).toLong()
             Thread.sleep(durationMs.coerceIn(300L, 12_000L))
         } catch (_: Exception) {
         } finally {

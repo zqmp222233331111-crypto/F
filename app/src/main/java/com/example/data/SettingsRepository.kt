@@ -46,25 +46,19 @@ data class UserSettings(
     val welcomeCompleted: Boolean = false,
     val permissionsStepCompleted: Boolean = false,
     val apiKeyVerified: Boolean = false,
-    val selectedModeId: String = "assistant",
+    val selectedModeId: String = "girlfriend",
     val selectedCustomCharacterId: String? = null,
     val selectedVoice: String = "Sulafat",
     val preferredLanguage: String = "বাংলাদেশি বাংলা",
-    val emotionLevel: Float = 0.75f,
+    val emotionLevel: Float = 0.85f,
     val voiceMood: VoiceMood = VoiceMood.AUTO_BY_MODE,
-    val turnPauseMs: Int = 900,
+    val turnPauseMs: Int = 850,
     val relationshipNoticeShown: Boolean = false,
     val memoryEnabled: Boolean = true,
     val accentTheme: AccentTheme = AccentTheme.VIOLET_PINK,
     val dailyGreetingEnabled: Boolean = false,
-    // Phone control settings
-    val phoneControlMasterEnabled: Boolean = false,
-    val accessibilityDisclosureAccepted: Boolean = false,
-    val allowAppOpening: Boolean = true,
-    val allowTapping: Boolean = true,
-    val allowTyping: Boolean = true,
-    val allowKeyboardSwitch: Boolean = true,
-    val requireActionConfirmation: Boolean = true
+    val voicePitch: Float = 1.0f,
+    val voiceSpeed: Float = 1.0f
 )
 
 class SettingsRepository(private val context: Context) {
@@ -85,40 +79,34 @@ class SettingsRepository(private val context: Context) {
         val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
         val ACCENT_THEME = stringPreferencesKey("accent_theme")
         val DAILY_GREETING_ENABLED = booleanPreferencesKey("daily_greeting_enabled")
-
-        val PHONE_CONTROL_MASTER = booleanPreferencesKey("phone_control_master")
-        val ACCESSIBILITY_DISCLOSURE_ACCEPTED = booleanPreferencesKey("accessibility_disclosure_accepted")
-        val ALLOW_APP_OPENING = booleanPreferencesKey("allow_app_opening")
-        val ALLOW_TAPPING = booleanPreferencesKey("allow_tapping")
-        val ALLOW_TYPING = booleanPreferencesKey("allow_typing")
-        val ALLOW_KEYBOARD_SWITCH = booleanPreferencesKey("allow_keyboard_switch")
-        val REQUIRE_ACTION_CONFIRMATION = booleanPreferencesKey("require_action_confirmation")
+        val VOICE_PITCH = floatPreferencesKey("voice_pitch")
+        val VOICE_SPEED = floatPreferencesKey("voice_speed")
     }
 
     val settings: Flow<UserSettings> = context.ayeshaDataStore.data.map { prefs ->
+        val rawMode = prefs[Keys.SELECTED_MODE_ID]
+        val normalizedMode = when (rawMode) {
+            "girlfriend", "wife", "custom" -> rawMode
+            else -> "girlfriend"
+        }
         UserSettings(
             age18Confirmed = prefs[Keys.AGE_18_CONFIRMED] ?: false,
             welcomeCompleted = prefs[Keys.WELCOME_COMPLETED] ?: false,
             permissionsStepCompleted = prefs[Keys.PERMISSIONS_COMPLETED] ?: false,
             apiKeyVerified = prefs[Keys.API_KEY_VERIFIED] ?: false,
-            selectedModeId = prefs[Keys.SELECTED_MODE_ID] ?: "assistant",
+            selectedModeId = normalizedMode,
             selectedCustomCharacterId = prefs[Keys.SELECTED_CUSTOM_CHAR_ID],
             selectedVoice = prefs[Keys.SELECTED_VOICE] ?: "Sulafat",
             preferredLanguage = prefs[Keys.PREFERRED_LANGUAGE] ?: "বাংলাদেশি বাংলা",
-            emotionLevel = prefs[Keys.EMOTION_LEVEL] ?: 0.75f,
+            emotionLevel = prefs[Keys.EMOTION_LEVEL] ?: 0.85f,
             voiceMood = VoiceMood.fromId(prefs[Keys.VOICE_MOOD]),
-            turnPauseMs = (prefs[Keys.TURN_PAUSE_MS] ?: 900).coerceIn(500, 2000),
+            turnPauseMs = (prefs[Keys.TURN_PAUSE_MS] ?: 850).coerceIn(500, 2000),
             relationshipNoticeShown = prefs[Keys.RELATIONSHIP_NOTICE_SHOWN] ?: false,
             memoryEnabled = prefs[Keys.MEMORY_ENABLED] ?: true,
             accentTheme = AccentTheme.fromId(prefs[Keys.ACCENT_THEME]),
             dailyGreetingEnabled = prefs[Keys.DAILY_GREETING_ENABLED] ?: false,
-            phoneControlMasterEnabled = prefs[Keys.PHONE_CONTROL_MASTER] ?: false,
-            accessibilityDisclosureAccepted = prefs[Keys.ACCESSIBILITY_DISCLOSURE_ACCEPTED] ?: false,
-            allowAppOpening = prefs[Keys.ALLOW_APP_OPENING] ?: true,
-            allowTapping = prefs[Keys.ALLOW_TAPPING] ?: true,
-            allowTyping = prefs[Keys.ALLOW_TYPING] ?: true,
-            allowKeyboardSwitch = prefs[Keys.ALLOW_KEYBOARD_SWITCH] ?: true,
-            requireActionConfirmation = prefs[Keys.REQUIRE_ACTION_CONFIRMATION] ?: true
+            voicePitch = (prefs[Keys.VOICE_PITCH] ?: 1.0f).coerceIn(0.85f, 1.18f),
+            voiceSpeed = (prefs[Keys.VOICE_SPEED] ?: 1.0f).coerceIn(0.88f, 1.15f)
         )
     }
 
@@ -139,7 +127,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSelectedMode(modeId: String, customCharacterId: String? = null) {
         context.ayeshaDataStore.edit { prefs ->
-            prefs[Keys.SELECTED_MODE_ID] = modeId
+            prefs[Keys.SELECTED_MODE_ID] = when (modeId) {
+                "girlfriend", "wife", "custom" -> modeId
+                else -> "girlfriend"
+            }
             if (customCharacterId != null) {
                 prefs[Keys.SELECTED_CUSTOM_CHAR_ID] = customCharacterId
             }
@@ -182,32 +173,12 @@ class SettingsRepository(private val context: Context) {
         context.ayeshaDataStore.edit { it[Keys.DAILY_GREETING_ENABLED] = enabled }
     }
 
-    suspend fun setPhoneControlMaster(enabled: Boolean) {
-        context.ayeshaDataStore.edit { it[Keys.PHONE_CONTROL_MASTER] = enabled }
+    suspend fun setVoicePitch(pitch: Float) {
+        context.ayeshaDataStore.edit { it[Keys.VOICE_PITCH] = pitch.coerceIn(0.85f, 1.18f) }
     }
 
-    suspend fun setAccessibilityDisclosureAccepted(accepted: Boolean) {
-        context.ayeshaDataStore.edit { it[Keys.ACCESSIBILITY_DISCLOSURE_ACCEPTED] = accepted }
-    }
-
-    suspend fun setAllowAppOpening(allowed: Boolean) {
-        context.ayeshaDataStore.edit { it[Keys.ALLOW_APP_OPENING] = allowed }
-    }
-
-    suspend fun setAllowTapping(allowed: Boolean) {
-        context.ayeshaDataStore.edit { it[Keys.ALLOW_TAPPING] = allowed }
-    }
-
-    suspend fun setAllowTyping(allowed: Boolean) {
-        context.ayeshaDataStore.edit { it[Keys.ALLOW_TYPING] = allowed }
-    }
-
-    suspend fun setAllowKeyboardSwitch(allowed: Boolean) {
-        context.ayeshaDataStore.edit { it[Keys.ALLOW_KEYBOARD_SWITCH] = allowed }
-    }
-
-    suspend fun setRequireActionConfirmation(required: Boolean) {
-        context.ayeshaDataStore.edit { it[Keys.REQUIRE_ACTION_CONFIRMATION] = required }
+    suspend fun setVoiceSpeed(speed: Float) {
+        context.ayeshaDataStore.edit { it[Keys.VOICE_SPEED] = speed.coerceIn(0.88f, 1.15f) }
     }
 
     suspend fun resetAll() {

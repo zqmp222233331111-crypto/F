@@ -1,28 +1,17 @@
 package com.example.live
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.graphics.Matrix
-import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
-import android.media.Image
-import android.media.ImageReader
-import android.media.projection.MediaProjection
-import android.os.Handler
-import android.os.HandlerThread
-import android.util.DisplayMetrics
-import android.view.WindowManager
 import androidx.camera.core.ImageProxy
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Converts CameraX frames and MediaProjection screen capture frames into ~768x768 JPEGs,
+ * Converts CameraX frames into ~768x768 JPEGs,
  * strictly throttled to at most 1 frame per second.
  */
 class VideoFrameEncoder {
@@ -122,7 +111,6 @@ class VideoFrameEncoder {
         val height = image.height
         val nv21 = ByteArray(width * height * 3 / 2)
 
-        // Y plane
         val yRowStride = yPlane.rowStride
         var pos = 0
         for (row in 0 until height) {
@@ -131,7 +119,6 @@ class VideoFrameEncoder {
             pos += width
         }
 
-        // VU interleaved
         val uvRowStride = vPlane.rowStride
         val uvPixelStride = vPlane.pixelStride
         val uRowStride = uPlane.rowStride
@@ -153,123 +140,5 @@ class VideoFrameEncoder {
     companion object {
         const val MIN_FRAME_INTERVAL_MS = 1000L
         const val MAX_FRAME_DIM = 768
-    }
-}
-
-/**
- * Manages MediaProjection VirtualDisplay + ImageReader to capture screen share frames
- * at <= 1 FPS and ~768px max dimension. Completely releases resources when stopped.
- */
-class ScreenShareCaptureManager(
-    private val context: Context,
-    private val encoder: VideoFrameEncoder
-) {
-    private var mediaProjection: MediaProjection? = null
-    private var virtualDisplay: VirtualDisplay? = null
-    private var imageReader: ImageReader? = null
-    private var handlerThread: HandlerThread? = null
-    private var lastCaptureMs = 0L
-
-    fun start(
-        projection: MediaProjection,
-        onJpegFrame: (ByteArray) -> Unit,
-        onProjectionStopped: () -> Unit
-    ) {
-        stop()
-        mediaProjection = projection
-        encoder.resetThrottle()
-
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        wm.defaultDisplay.getRealMetrics(metrics)
-
-        val scale = minOf(
-            1f,
-            VideoFrameEncoder.MAX_FRAME_DIM.toFloat() / maxOf(metrics.widthPixels, metrics.heightPixels).toFloat()
-        )
-        val width = (metrics.widthPixels * scale).toInt().coerceAtLeast(320)
-        val height = (metrics.heightPixels * scale).toInt().coerceAtLeast(320)
-
-        val thread = HandlerThread("AyeshaScreenShare").apply { start() }
-        handlerThread = thread
-        val handler = Handler(thread.looper)
-
-        projection.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() {
-                stop()
-                onProjectionStopped()
-            }
-        }, handler)
-
-        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-        imageReader = reader
-        reader.setOnImageAvailableListener({ ir ->
-            var image: Image? = null
-            try {
-                image = ir.acquireLatestImage() ?: return@setOnImageAvailableListener
-                val now = System.currentTimeMillis()
-                if (now - lastCaptureMs < VideoFrameEncoder.MIN_FRAME_INTERVAL_MS) {
-                    return@setOnImageAvailableListener
-                }
-                lastCaptureMs = now
-                val plane = image.planes[0]
-                val buffer = plane.buffer
-                val pixelStride = plane.pixelStride
-                val rowStride = plane.rowStride
-                val rowPadding = rowStride - pixelStride * width
-                val rawBitmap = Bitmap.createBitmap(
-                    width + rowPadding / pixelStride,
-                    height,
-                    Bitmap.Config.ARGB_8888
-                )
-                rawBitmap.copyPixelsFromBuffer(buffer)
-                val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, width, height)
-                if (cropped !== rawBitmap) rawBitmap.recycle()
-
-                val jpeg = encoder.scaleAndCompressBitmap(cropped)
-                onJpegFrame(jpeg)
-            } catch (_: Exception) {
-            } finally {
-                image?.close()
-            }
-        }, handler)
-
-        virtualDisplay = projection.createVirtualDisplay(
-            "AyeshaScreenShare",
-            width,
-            height,
-            metrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface,
-            null,
-            handler
-        )
-    }
-
-    fun stop() {
-        try {
-            virtualDisplay?.release()
-        } catch (_: Exception) {
-        }
-        virtualDisplay = null
-
-        try {
-            imageReader?.close()
-        } catch (_: Exception) {
-        }
-        imageReader = null
-
-        try {
-            mediaProjection?.stop()
-        } catch (_: Exception) {
-        }
-        mediaProjection = null
-
-        try {
-            handlerThread?.quitSafely()
-        } catch (_: Exception) {
-        }
-        handlerThread = null
     }
 }

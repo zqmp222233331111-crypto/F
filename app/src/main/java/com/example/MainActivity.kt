@@ -22,12 +22,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        viewModel.liveSessionManager.notifyAppForegrounded()
         viewModel.refreshPermissions(this)
-    }
-
-    override fun onStop() {
-        super.onStop()
-        viewModel.liveSessionManager.notifyAppBackgrounded()
     }
 }

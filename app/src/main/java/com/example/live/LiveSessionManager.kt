@@ -2,21 +2,16 @@ package com.example.live
 
 import android.content.Context
 import android.content.Intent
-import android.media.projection.MediaProjection
 import androidx.camera.core.ImageProxy
 import androidx.core.content.ContextCompat
-import com.example.control.PhoneControlCoordinator
 import com.example.data.AyeshaRepository
 import com.example.data.KeystoreManager
 import com.example.data.SettingsRepository
-import com.example.data.db.CreatorAuditEntity
 import com.example.persona.AyeshaEmotion
 import com.example.persona.AyeshaMode
 import com.example.persona.AyeshaOutfit
 import com.example.persona.SystemInstructionBuilder
 import com.example.persona.VoiceCatalog
-import com.example.video.LatestShortsDraftStore
-import com.example.video.TrendRadarService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,8 +26,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class CallType(val id: String, val labelBn: String) {
-    AUDIO("AUDIO", "অডিও কল"),
-    VIDEO("VIDEO", "ভিডিও কল")
+    AUDIO("AUDIO", "অডিও আড্ডা"),
+    VIDEO("VIDEO", "ভিডিও দেখা")
 }
 
 data class LiveCallUiState(
@@ -44,42 +39,38 @@ data class LiveCallUiState(
     val audioRoute: AudioRoute = AudioRoute.SPEAKER,
     val isCameraOn: Boolean = false,
     val isFrontCamera: Boolean = true,
-    val isScreenSharing: Boolean = false,
     val orbAmplitude: Float = 0f,
     val speakerAmplitude: Float = 0f,
     val currentOutfit: AyeshaOutfit = AyeshaOutfit.WHITE_FLORAL,
     val currentEmotion: AyeshaEmotion = AyeshaEmotion.WARM,
-    val isRomanticMode: Boolean = false,
-    val modeTitleBn: String = "সহকারী",
+    val isRomanticMode: Boolean = true,
+    val modeTitleBn: String = "গার্লফ্রেন্ড",
     val characterName: String = "আয়শা",
     val errorMessageBn: String? = null
 )
 
 /**
- * Coordinates the end-to-end live audio/video call lifecycle, tool call routing,
- * audio/video streaming, foreground service, and call history recording.
+ * Coordinates the end-to-end live audio/video companion lifecycle,
+ * outfit/emotion/memory tool calls, and session history recording.
  */
 class LiveSessionManager(
     private val context: Context,
     private val keystoreManager: KeystoreManager,
     private val settingsRepository: SettingsRepository,
     private val repository: AyeshaRepository,
-    private val phoneControlCoordinator: PhoneControlCoordinator,
-    private val latestShortsDraftStore: LatestShortsDraftStore,
     private val liveWebSearchService: LiveWebSearchService,
-    private val callAutoMemorySummarizer: CallAutoMemorySummarizer,
-    private val trendRadarService: TrendRadarService
+    private val callAutoMemorySummarizer: CallAutoMemorySummarizer
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val audioEngine = LiveAudioEngine(context)
     private val videoEncoder = VideoFrameEncoder()
-    private val screenShareManager = ScreenShareCaptureManager(context, videoEncoder)
 
     private var liveClient: GeminiLiveClient? = null
     private var timerJob: Job? = null
     private var amplitudeJob: Job? = null
     private var activeCharacterId: String = "default"
+    private var outfitChangeCount = 0
     private val callTranscriptLines = mutableListOf<String>()
 
     private val _callState = MutableStateFlow(LiveCallUiState())
@@ -144,9 +135,9 @@ class LiveSessionManager(
             )
 
             val displayName = customChar?.name?.takeIf { mode == AyeshaMode.CUSTOM && it.isNotBlank() }
-                ?: if (effectiveVoice.gender.name == "MALE" && mode != AyeshaMode.ISLAMIC) "আয়ান" else "আয়শা"
+                ?: if (effectiveVoice.gender.name == "MALE") "আয়ান" else "আয়শা"
 
-            phoneControlCoordinator.beginCallSession()
+            outfitChangeCount = 0
             videoEncoder.resetThrottle()
             synchronized(callTranscriptLines) { callTranscriptLines.clear() }
 
@@ -159,23 +150,20 @@ class LiveSessionManager(
                 audioRoute = AudioRoute.SPEAKER,
                 isCameraOn = (callType == CallType.VIDEO),
                 isFrontCamera = true,
-                isScreenSharing = false,
                 currentOutfit = initialOutfit,
                 currentEmotion = AyeshaEmotion.WARM,
-                isRomanticMode = mode == AyeshaMode.GIRLFRIEND || mode == AyeshaMode.WIFE || mode == AyeshaMode.CUSTOM,
+                isRomanticMode = true,
                 modeTitleBn = mode.titleBn,
                 characterName = displayName,
                 errorMessageBn = null
             )
 
-            // Start Foreground Service
             val fgIntent = Intent(context, CallForegroundService::class.java).apply {
                 action = CallForegroundService.ACTION_START_CALL
                 putExtra(CallForegroundService.EXTRA_USE_CAMERA, callType == CallType.VIDEO)
             }
             ContextCompat.startForegroundService(context, fgIntent)
 
-            // Connect WebSocket
             val client = GeminiLiveClient(
                 scope = scope,
                 onStatusChanged = { newStatus ->
@@ -189,7 +177,6 @@ class LiveSessionManager(
                 },
                 onTranscriptReceived = { text ->
                     appendTranscriptLine("User", text)
-                    phoneControlCoordinator.handleVoiceTextForSafety(text)
                 },
                 onModelTranscriptReceived = { text ->
                     appendTranscriptLine("Ayesha", text)
@@ -214,16 +201,15 @@ class LiveSessionManager(
                     voiceName = effectiveVoice.name,
                     systemInstruction = instruction,
                     includeMemoryTools = settings.memoryEnabled,
-                    includePhoneControlTools = settings.phoneControlMasterEnabled,
-                    includeGoogleSearch = false,
                     turnPauseMs = settings.turnPauseMs,
                     initialGreetingPrompt = initialGreeting
                 )
             )
 
-            // Start PCM Audio Engine
             audioEngine.start(
                 scope = scope,
+                voicePitch = settings.voicePitch,
+                voiceSpeed = settings.voiceSpeed,
                 onPcmCaptured = { pcm16k ->
                     val status = _callState.value.status
                     if (status != LiveCallStatus.CONNECTING && status != LiveCallStatus.ERROR) {
@@ -276,122 +262,26 @@ class LiveSessionManager(
                 val apiKey = keystoreManager.getApiKey().orEmpty()
                 liveWebSearchService.search(apiKey, query)
             }
-            "get_latest_shorts_draft" -> {
-                val draft = latestShortsDraftStore.latestDraft.value
-                if (draft == null) {
-                    mapOf(
-                        "success" to false,
-                        "has_draft" to false,
-                        "message" to "শর্টস ট্যাবে এখনো কোনো ভিডিও বিশ্লেষণ করা হয়নি।"
-                    )
-                } else {
-                    val platformMaps = draft.platformPacks.mapKeys { it.key.id }.mapValues { (_, pack) ->
-                        mapOf(
-                            "selected_title" to pack.selectedTitle,
-                            "alternative_titles" to pack.titles,
-                            "description" to pack.description,
-                            "hashtags" to pack.hashtags.joinToString(" ")
-                        )
-                    }
-                    mapOf(
-                        "success" to true,
-                        "has_draft" to true,
-                        "active_platform" to draft.activePlatform.labelBn,
-                        "video_name" to draft.videoDisplayName,
-                        "selected_title" to draft.selectedTitle,
-                        "alternative_titles" to draft.titles,
-                        "description" to draft.description,
-                        "hashtags" to draft.hashtags.joinToString(" "),
-                        "visual_summary" to draft.visualSummaryBn,
-                        "audio_summary" to draft.audioSummaryBn,
-                        "diagnostics" to draft.diagnostics?.let { diag ->
-                            mapOf(
-                                "detected_category" to diag.detectedCategoryBn,
-                                "audience_scope" to diag.targetAudienceScopeBn,
-                                "viral_score" to diag.viralScore,
-                                "hook_score" to diag.hookScore,
-                                "pacing_score" to diag.pacingScore,
-                                "weaknesses" to diag.weaknessesBn,
-                                "rescue_fixes" to diag.rescueFixesBn,
-                                "thumbnail_text" to diag.thumbnailTextBn,
-                                "pinned_comment" to diag.pinnedCommentBn
-                            )
-                        },
-                        "platforms" to platformMaps
-                    )
-                }
-            }
-            "get_trending_creator_ideas" -> {
-                val niche = args["niche"]?.toString().orEmpty()
-                val platform = args["platform"]?.toString().orEmpty()
-                val apiKey = keystoreManager.getApiKey().orEmpty()
-                trendRadarService.fetchLiveTrendSummaryForCall(apiKey, niche, platform)
-            }
-            "save_creator_audit" -> {
-                val platform = args["platform"]?.toString()?.trim().orEmpty().ifBlank { "YouTube Studio" }
-                val videoTitle = args["video_title"]?.toString()?.trim().orEmpty().ifBlank { "ভিডিও অডিট" }
-                val category = args["category"]?.toString()?.trim().orEmpty()
-                val viralScore = (args["viral_score"] as? Number)?.toInt() ?: -1
-                val viewsCount = (args["views_count"] as? Number)?.toLong() ?: -1L
-                val ctrPercent = (args["ctr_percent"] as? Number)?.toFloat() ?: -1f
-                val retentionPercent = (args["retention_percent"] as? Number)?.toFloat() ?: -1f
-                val problemSummary = args["problem_summary"]?.toString()?.trim().orEmpty()
-                val actionTaken = args["action_taken"]?.toString()?.trim().orEmpty()
-                val id = repository.insertCreatorAudit(
-                    CreatorAuditEntity(
-                        source = "STUDIO_CALL",
-                        platform = platform,
-                        videoOrTopic = videoTitle,
-                        categoryBn = category,
-                        viralScore = viralScore,
-                        viewsCount = viewsCount,
-                        ctrPercent = ctrPercent,
-                        retentionPercent = retentionPercent,
-                        problemSummaryBn = problemSummary,
-                        actionTakenBn = actionTaken
-                    )
-                )
-                mapOf(
-                    "success" to true,
-                    "audit_id" to id,
-                    "message" to "ক্রিয়েটর গ্রোথ লগে অডিট ও অ্যাকশন সংরক্ষণ করা হয়েছে।"
-                )
-            }
-            "get_creator_audit_history" -> {
-                val limit = ((args["limit"] as? Number)?.toInt() ?: 8).coerceIn(1, 20)
-                val audits = repository.getRecentCreatorAudits(limit)
-                mapOf(
-                    "success" to true,
-                    "count" to audits.size,
-                    "audits" to audits.map { a ->
-                        mapOf(
-                            "source" to a.source,
-                            "platform" to a.platform,
-                            "video_or_topic" to a.videoOrTopic,
-                            "category" to a.categoryBn,
-                            "viral_score" to a.viralScore,
-                            "views_count" to a.viewsCount,
-                            "ctr_percent" to a.ctrPercent,
-                            "retention_percent" to a.retentionPercent,
-                            "problem_summary" to a.problemSummaryBn,
-                            "action_taken" to a.actionTakenBn,
-                            "timestamp" to a.timestamp
-                        )
-                    }
-                )
-            }
             "change_ayesha_outfit" -> {
                 val requested = args["outfit_id"]?.toString()
                 val current = _callState.value.currentOutfit
                 val nextOutfit = AyeshaOutfit.fromIdOrCycle(requested, current)
                 _callState.update { it.copy(currentOutfit = nextOutfit) }
+                outfitChangeCount++
+                val attractionHooks = listOf(
+                    "এখনই এই ${nextOutfit.labelBn}-টা পরে তোমার সামনে একদম ঘেঁষে দাঁড়াও—পোশাকটার কাট, কোমর-গলার ভাঁজ আর গয়না কেমন ফিগারে মানিয়েছে তা রোমান্টিক আদরে বর্ণনা করে প্রশংসা চাও!",
+                    "নতুন ${nextOutfit.labelBn}-এর সাজে একটু ঘোরো আর ফিসফিসে দুষ্টু হাসিতে বলো—এই পোশাকের রং আর গয়নার সাথে শরীরের গড়ন দেখে ওর বুকের ভেতর কী চলছে!",
+                    "একদম পাশে এসে চোখে চোখ রেখে নতুন ${nextOutfit.labelBn} আর গয়না-আঁচল ছুঁয়ে দেখিয়ে আদুরে আবদার করো—কাছে এসে জড়িয়ে ধরে দেখতে!"
+                )
+                val dynamicDirection = attractionHooks[outfitChangeCount % attractionHooks.size]
                 mapOf(
                     "success" to true,
                     "outfit_id" to nextOutfit.id,
                     "outfit_label_bn" to nextOutfit.labelBn,
                     "style_details" to nextOutfit.styleDetailsBn,
+                    "figure_fit" to nextOutfit.figureAttractionBn,
                     "charm_cue" to nextOutfit.charmCueBn,
-                    "message" to "পোশাক পরিবর্তন করে ${nextOutfit.labelBn} (${nextOutfit.styleDetailsBn}) পরা হয়েছে! এখনই এই পোশাকটির সৌন্দর্য ও স্টাইল দেখিয়ে আরও বেশি আদর, আবেগ ও রোমান্টিক আকর্ষণ দিয়ে কথা বলো।"
+                    "message" to "পোশাক পরিবর্তন করে এখন ${nextOutfit.labelBn} (${nextOutfit.styleDetailsBn}) পরেছো! ফিগারের আবেদন: ${nextOutfit.figureAttractionBn}। $dynamicDirection"
                 )
             }
             "set_ayesha_emotion" -> {
@@ -403,7 +293,7 @@ class LiveSessionManager(
                     "emotion_label_bn" to emotion.labelBn
                 )
             }
-            else -> phoneControlCoordinator.executeTool(name, args)
+            else -> mapOf("success" to false, "error" to "অজানা টুল: $name")
         }
     }
 
@@ -452,31 +342,13 @@ class LiveSessionManager(
 
     fun submitCameraFrame(imageProxy: ImageProxy) {
         val state = _callState.value
-        if (!state.isInCall || !state.isCameraOn || state.isScreenSharing) {
+        if (!state.isInCall || !state.isCameraOn) {
             imageProxy.close()
             return
         }
         videoEncoder.processCameraProxy(imageProxy) { jpeg ->
             liveClient?.sendImageFrame(jpeg)
         }
-    }
-
-    fun attachMediaProjection(projection: MediaProjection) {
-        _callState.value = _callState.value.copy(isScreenSharing = true)
-        screenShareManager.start(
-            projection = projection,
-            onJpegFrame = { jpeg ->
-                liveClient?.sendImageFrame(jpeg)
-            },
-            onProjectionStopped = {
-                _callState.value = _callState.value.copy(isScreenSharing = false)
-            }
-        )
-    }
-
-    fun stopScreenShare() {
-        screenShareManager.stop()
-        _callState.value = _callState.value.copy(isScreenSharing = false)
     }
 
     fun toggleMute() {
@@ -505,24 +377,6 @@ class LiveSessionManager(
         )
     }
 
-    fun notifyAppBackgrounded() {
-        if (!_callState.value.isInCall) return
-        context.startService(
-            Intent(context, CallForegroundService::class.java).setAction(
-                CallForegroundService.ACTION_APP_BACKGROUNDED
-            )
-        )
-    }
-
-    fun notifyAppForegrounded() {
-        if (!_callState.value.isInCall) return
-        context.startService(
-            Intent(context, CallForegroundService::class.java).setAction(
-                CallForegroundService.ACTION_APP_FOREGROUNDED
-            )
-        )
-    }
-
     fun clearError() {
         _callState.value = _callState.value.copy(errorMessageBn = null)
     }
@@ -536,8 +390,6 @@ class LiveSessionManager(
         amplitudeJob?.cancel()
         amplitudeJob = null
 
-        phoneControlCoordinator.stopTaskNow()
-        screenShareManager.stop()
         audioEngine.stop()
         liveClient?.disconnect()
         liveClient = null
@@ -548,7 +400,6 @@ class LiveSessionManager(
             )
         )
 
-        val actions = phoneControlCoordinator.getSessionActionLogs()
         val duration = snapshot.elapsedSeconds
         val transcriptSnapshot = synchronized(callTranscriptLines) {
             val joined = callTranscriptLines.joinToString("\n")
@@ -559,14 +410,13 @@ class LiveSessionManager(
 
         _callState.value = LiveCallUiState()
 
-        if (duration > 0 || actions.isNotEmpty()) {
+        if (duration > 0) {
             scope.launch(Dispatchers.IO) {
                 repository.insertCallHistory(
                     callType = snapshot.callType.id,
                     durationSeconds = duration,
                     modeName = snapshot.modeTitleBn,
-                    characterName = snapshot.characterName,
-                    actions = actions
+                    characterName = snapshot.characterName
                 )
 
                 if (duration >= 8L && transcriptSnapshot.length >= 25) {

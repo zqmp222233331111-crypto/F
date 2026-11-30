@@ -97,7 +97,7 @@ fun WelcomeScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "আপনার বাংলা ভয়েস ও ভিডিও এআই সহকারী এবং সঙ্গী",
+                    text = "১৮+ বাংলা এআই বিনোদন ও ডেটিং সঙ্গী",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                     textAlign = TextAlign.Center
@@ -106,19 +106,19 @@ fun WelcomeScreen(
 
                 AyeshaCard {
                     Text(
-                        text = "কথা বলুন, ভাবুন, একসাথে কাজ করুন",
+                        text = "জীবন্ত ভয়েস ও ভিডিওতে প্রাণবন্ত সঙ্গ",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "আয়শার সাথে কোনো টেক্সট চ্যাট নেই—শুধুমাত্র সরাসরি লাইভ অডিও ও ভিডিও কলের মাধ্যমে স্বাভাবিক বাংলায় কথা বলুন। চাইলে আপনার অনুমতিতে ফোন পরিচালনাতেও সাহায্য করবে।",
+                        text = "আয়শার সাথে গার্লফ্রেন্ড, ওয়াইফ অথবা নিজের তৈরি কাস্টম চরিত্রে সরাসরি অডিও ও ভিডিও কলে বাংলায় আড্ডা ও রোমান্টিক গল্প করুন। এটি শুধুমাত্র বিনোদনের জন্য তৈরি—ফোনের কোনো নিয়ন্ত্রণ বা সিস্টেম অ্যাক্সেস নেয় না।",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(12.dp))
                     StatusBadge(
-                        label = "আয়শা একটি কৃত্রিম বুদ্ধিমত্তা (AI) সহকারী",
+                        label = "আয়শা একটি কাল্পনিক ১৮+ AI বিনোদন চরিত্র",
                         color = AmberWarning
                     )
                 }
@@ -376,7 +376,7 @@ fun ApiKeyScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "কী এই ফোনে সেভ থাকে। কথা, ছবি ও স্ক্রিন Google-এ যায়। ফ্রি টিয়ারে Google এই তথ্য পণ্য উন্নয়নে ব্যবহার করতে পারে, তাই গোপন বা সংবেদনশীল তথ্য শেয়ার করবেন না।",
+                        text = "কী এই ফোনে সেভ থাকে। কথা ও ভিডিও কলের দৃশ্য রিয়েল-টাইম জবাবের জন্য Google-এ যায়। ফ্রি টিয়ারে Google এই তথ্য পণ্য উন্নয়নে ব্যবহার করতে পারে, তাই গোপন বা সংবেদনশীল তথ্য শেয়ার করবেন না।",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -435,7 +435,7 @@ fun PermissionsSetupScreen(
                     style = MaterialTheme.typography.headlineMedium
                 )
                 Text(
-                    text = "অডিও-ভিডিও কল ও পর্দার ওপরে ভাসমান বাবল চালাতে নিচের অনুমতিগুলো সাহায্য করে। চাইলে এড়িয়ে যেতে পারেন, তবে কলের জন্য মাইক্রোফোন অবশ্যই লাগবে।",
+                    text = "অডিও ও ভিডিও কথা বলার অভিজ্ঞতা মসৃণ করতে নিচের সাধারণ অনুমতিগুলো প্রয়োজন। কলের জন্য মাইক্রোফোন আবশ্যক।",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -452,33 +452,23 @@ fun PermissionsSetupScreen(
                 PermissionSetupCard(
                     icon = AyeshaIcons.Videocam,
                     title = "ক্যামেরা (ভিডিও কল)",
-                    description = "ভিডিও কলে আয়শাকে আপনার চারপাশ বা কোনো বস্তু দেখাতে ক্যামেরা ব্যবহৃত হয়।",
+                    description = "ভিডিও কলে আয়শার সাথে মুখোমুখি কথা বলার জন্য ক্যামেরা ব্যবহৃত হয়।",
                     granted = permissions.hasCamera,
                     onGrant = { cameraLauncher.launch(Manifest.permission.CAMERA) }
                 )
 
                 PermissionSetupCard(
                     icon = Icons.Default.Notifications,
-                    title = "নোটিফিকেশন ও ভাসমান অর্‌ব",
-                    description = "অন্য অ্যাপ চালানোর সময় কল চালু রাখতে ও ভাসমান অর্‌ব দেখাতে সাহায্য করে।",
-                    granted = permissions.hasNotifications && permissions.hasOverlay,
+                    title = "নোটিফিকেশন",
+                    description = "চলমান কল ও ঐচ্ছিক দৈনিক শুভেচ্ছা বার্তা দেখানোর জন্য।",
+                    granted = permissions.hasNotifications,
                     onGrant = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissions.hasNotifications) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
-                            SystemIntentUtils.openOverlaySettings(context)
+                            SystemIntentUtils.openNotificationSettings(context)
                         }
-                    },
-                    secondaryLabel = if (!permissions.hasOverlay) "ভাসমান বাবল সেটিংস" else null,
-                    onSecondary = { SystemIntentUtils.openOverlaySettings(context) }
-                )
-
-                PermissionSetupCard(
-                    icon = AyeshaIcons.BatteryChargingFull,
-                    title = "ব্যাটারি অপ্টিমাইজেশন ছাড়",
-                    description = "ব্যাকগ্রাউন্ডে দীর্ঘ কল চলাকালে স্যামসাং ও অ্যান্ড্রয়েড সিস্টেম যেন অ্যাপটি বন্ধ না করে।",
-                    granted = permissions.ignoringBatteryOptimizations,
-                    onGrant = { SystemIntentUtils.requestIgnoreBatteryOptimizations(context) }
+                    }
                 )
 
                 Spacer(Modifier.height(8.dp))

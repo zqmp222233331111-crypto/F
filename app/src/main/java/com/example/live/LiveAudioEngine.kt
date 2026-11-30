@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.PlaybackParams
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
@@ -66,6 +67,8 @@ class LiveAudioEngine(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun start(
         scope: CoroutineScope,
+        voicePitch: Float = 1.0f,
+        voiceSpeed: Float = 1.0f,
         onPcmCaptured: (ByteArray) -> Unit,
         onPlaybackActiveChanged: (Boolean) -> Unit
     ) {
@@ -97,6 +100,16 @@ class LiveAudioEngine(private val context: Context) {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         track.play()
+        val safePitch = voicePitch.coerceIn(0.85f, 1.18f)
+        val safeSpeed = voiceSpeed.coerceIn(0.88f, 1.15f)
+        if (safePitch != 1.0f || safeSpeed != 1.0f) {
+            try {
+                track.playbackParams = PlaybackParams()
+                    .setPitch(safePitch)
+                    .setSpeed(safeSpeed)
+            } catch (_: Exception) {
+            }
+        }
         audioTrack = track
 
         pcmQueue = Channel(capacity = Channel.UNLIMITED)

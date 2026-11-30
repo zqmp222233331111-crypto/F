@@ -55,7 +55,7 @@ fun CustomCharacterEditorDialog(
     ) -> Unit
 ) {
     var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "আয়শা") }
-    var role by remember(initial?.id) { mutableStateOf(initial?.relationshipRole ?: "বন্ধু") }
+    var role by remember(initial?.id) { mutableStateOf(initial?.relationshipRole ?: "প্রিয়তমা") }
     var callUserAs by remember(initial?.id) { mutableStateOf(initial?.callUserAs ?: "") }
     var language by remember(initial?.id) { mutableStateOf(initial?.language ?: "বাংলাদেশি বাংলা") }
     var voice by remember(initial?.id) { mutableStateOf(initial?.voiceName ?: "Sulafat") }
@@ -82,7 +82,7 @@ fun CustomCharacterEditorDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("সহকারীর নাম") },
+                    label = { Text("চরিত্রের নাম") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier

@@ -46,8 +46,8 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
-private const val MESH_COLS = 30
-private const val MESH_ROWS = 52
+private const val MESH_COLS = 54
+private const val MESH_ROWS = 96
 private const val MESH_VERTEX_COUNT = (MESH_COLS + 1) * (MESH_ROWS + 1)
 
 /**
@@ -317,8 +317,10 @@ fun AyeshaLivingCharacter(
                         var headWeight = smoothStep(shoulderY + 0.045f, chinY + 0.005f, v)
                         // Lock cheek-resting hand tightly to chin/cheek movement so it never detaches
                         if (armStyle == ArmPoseStyle.CHEEK_REST_LOCKED) {
-                            val dxHand = (u - 0.42f) / 0.14f
-                            val dyHand = (v - 0.38f) / 0.14f
+                            val palmX = if (targetOutfit == AyeshaOutfit.PURPLE_CHEEK_SAREE) 0.65f else 0.42f
+                            val palmY = if (targetOutfit == AyeshaOutfit.PURPLE_CHEEK_SAREE) 0.33f else 0.38f
+                            val dxHand = (u - palmX) / 0.14f
+                            val dyHand = (v - palmY) / 0.14f
                             val cheekPalmMask = exp(-(dxHand * dxHand + dyHand * dyHand).toDouble()).toFloat()
                             headWeight = maxOf(headWeight, cheekPalmMask * 0.92f)
                         }
@@ -454,23 +456,24 @@ fun AyeshaLivingCharacter(
                         // D. Facial Lip-Sync, Emotion Smile/Pout & Upper-Eyelid Blink
                         if (applyLipAndBlink) {
                             if (openFactor > 0.008f) {
-                                val dxMouth = (u - mX) / (mHalfW * 1.45f)
+                                val dxMouth = (u - mX) / (mHalfW * 1.40f)
                                 val horizGauss = exp(-(dxMouth * dxMouth).toDouble()).toFloat()
 
-                                val lowerDelta = v - (mY - 0.004f)
-                                if (lowerDelta > -0.006f && v < chinY + 0.07f) {
-                                    val vertEnv = smoothStep(-0.006f, 0.012f, lowerDelta) *
-                                        smoothStep(chinY + 0.07f, mY + 0.020f, v)
-                                    val jawDropNorm = 0.0165f * openFactor
+                                val lowerDelta = v - (mY - 0.003f)
+                                if (lowerDelta > -0.005f && v < chinY + 0.065f) {
+                                    val vertEnv = smoothStep(-0.005f, 0.010f, lowerDelta) *
+                                        smoothStep(chinY + 0.065f, mY + 0.018f, v)
+                                    val jawDropNorm = 0.0158f * openFactor
                                     dv += jawDropNorm * horizGauss * vertEnv
-                                    du -= (u - mX) * 0.045f * openFactor * horizGauss * vertEnv
+                                    du -= (u - mX) * 0.038f * openFactor * horizGauss * vertEnv
                                 }
 
                                 val upperDelta = (mY + 0.002f) - v
-                                if (upperDelta > 0f && upperDelta < 0.028f) {
-                                    val upperEnv = smoothStep(0f, 0.008f, upperDelta) *
-                                        smoothStep(0.028f, 0.008f, upperDelta)
-                                    dv -= 0.0032f * openFactor * horizGauss * upperEnv
+                                if (upperDelta > 0f && upperDelta < 0.025f) {
+                                    val upperEnv = smoothStep(0f, 0.007f, upperDelta) *
+                                        smoothStep(0.025f, 0.007f, upperDelta)
+                                    dv -= 0.0042f * openFactor * horizGauss * upperEnv
+                                    du += (if (u >= mX) 1f else -1f) * 0.002f * openFactor * horizGauss * upperEnv
                                 }
                             }
 
@@ -548,54 +551,13 @@ fun AyeshaLivingCharacter(
                     val mouthPos = toCanvasOffset(deformNormalized(mX, mY, applyLipAndBlink = false))
                     val eyeSpan = (rightEyePos.x - leftEyePos.x).coerceAtLeast(size.width * 0.08f)
 
-                    // Subtle rose-warm captivating aura behind her face during romantic / warm closeness
-                    if (isRomanticMode && emotion != AyeshaEmotion.TEARY) {
-                        val faceHaloCenter = Offset((leftEyePos.x + rightEyePos.x) * 0.5f, mouthPos.y + eyeSpan * 0.35f)
-                        val haloAlpha = when (emotion) {
-                            AyeshaEmotion.SHY_AFFECTION -> 0.14f
-                            AyeshaEmotion.WARM -> 0.09f
-                            AyeshaEmotion.HAPPY -> 0.11f
-                            else -> 0.06f
-                        }
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFFFF6CA8).copy(alpha = haloAlpha), Color.Transparent),
-                                center = faceHaloCenter,
-                                radius = eyeSpan * 2.4f
-                            ),
-                            radius = eyeSpan * 2.4f,
-                            center = faceHaloCenter
-                        )
-                    }
-
-                    // Recessed dark inner-mouth cavity strictly tucked inside parted real lips
-                    if (openFactor > 0.08f) {
-                        val cavityW = (mHalfW * scaledW) * (0.98f + openFactor * 0.16f)
-                        val cavityH = eyeSpan * (0.025f + openFactor * 0.095f)
-                        val cavityCenter = Offset(mouthPos.x, mouthPos.y + cavityH * 0.24f)
-                        val cavityAlpha = ((openFactor - 0.08f) * 0.72f).coerceIn(0f, 0.64f)
-                        drawOval(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0xFF28050D).copy(alpha = cavityAlpha),
-                                    Color(0xFF470E1A).copy(alpha = cavityAlpha * 0.58f),
-                                    Color.Transparent
-                                ),
-                                center = cavityCenter,
-                                radius = maxOf(cavityW, cavityH) * 0.56f
-                            ),
-                            topLeft = Offset(cavityCenter.x - cavityW * 0.5f, cavityCenter.y - cavityH * 0.5f),
-                            size = Size(cavityW, cavityH)
-                        )
-                    }
-
-                    // Cheek blush
+                    // Subtle natural cheek blush synced directly to real facial landmarks
                     if (emotion != AyeshaEmotion.TEARY) {
                         val blushBase = when (emotion) {
-                            AyeshaEmotion.SHY_AFFECTION -> 0.36f
-                            AyeshaEmotion.HAPPY -> 0.24f
-                            AyeshaEmotion.POUTING -> 0.22f
-                            AyeshaEmotion.WARM -> if (isRomanticMode) 0.18f else 0.11f
+                            AyeshaEmotion.SHY_AFFECTION -> 0.24f
+                            AyeshaEmotion.HAPPY -> 0.18f
+                            AyeshaEmotion.POUTING -> 0.16f
+                            AyeshaEmotion.WARM -> if (isRomanticMode) 0.14f else 0.10f
                             AyeshaEmotion.TEARY -> 0f
                         }
                         val blushRadius = eyeSpan * 0.42f

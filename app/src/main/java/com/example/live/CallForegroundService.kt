@@ -1,7 +1,6 @@
 package com.example.live
 
 import android.Manifest
-import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -28,18 +26,15 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Foreground service keeping live audio/video/screen-share calls alive in background
- * with persistent Mute and End Call notification actions and FloatingOrbOverlay.
+ * Foreground service keeping live audio/video sessions alive with persistent
+ * Mute and End Call notification actions.
  */
 class CallForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observerJob: Job? = null
-    private var overlay: FloatingOrbOverlay? = null
 
     private var activeCamera = false
-    private var activeProjection = false
-    private var isForegroundAppVisible = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,29 +42,15 @@ class CallForegroundService : Service() {
         super.onCreate()
         createNotificationChannel()
         val app = application as AyeshaApplication
-        overlay = FloatingOrbOverlay(this) {
-            app.container.phoneControlCoordinator.stopTaskNow()
-        }
 
         observerJob = serviceScope.launch {
-            launch {
-                app.container.liveSessionManager.callState.collectLatest { state ->
-                    if (state.isInCall) {
-                        updateNotification(
-                            isMuted = state.isMuted,
-                            modeTitle = state.modeTitleBn,
-                            statusLabel = state.status.labelBn
-                        )
-                    }
-                }
-            }
-            launch {
-                app.container.phoneControlCoordinator.uiState.collectLatest { ctrl ->
-                    if (!isForegroundAppVisible && app.container.liveSessionManager.callState.value.isInCall) {
-                        overlay?.show(ctrl.isTaskRunning)
-                    } else {
-                        overlay?.updateTaskState(ctrl.isTaskRunning)
-                    }
+            app.container.liveSessionManager.callState.collectLatest { state ->
+                if (state.isInCall) {
+                    updateNotification(
+                        isMuted = state.isMuted,
+                        modeTitle = state.modeTitleBn,
+                        statusLabel = state.status.labelBn
+                    )
                 }
             }
         }
@@ -80,7 +61,6 @@ class CallForegroundService : Service() {
         when (intent?.action) {
             ACTION_START_CALL -> {
                 activeCamera = intent.getBooleanExtra(EXTRA_USE_CAMERA, false)
-                activeProjection = false
                 startForegroundWithTypes(
                     buildNotification(
                         isMuted = app.container.liveSessionManager.callState.value.isMuted,
@@ -95,48 +75,6 @@ class CallForegroundService : Service() {
             ACTION_END_CALL -> {
                 app.container.liveSessionManager.endCall()
                 stopSelfCleanly()
-            }
-            ACTION_APP_BACKGROUNDED -> {
-                isForegroundAppVisible = false
-                if (app.container.liveSessionManager.callState.value.isInCall) {
-                    val taskRunning = app.container.phoneControlCoordinator.uiState.value.isTaskRunning
-                    overlay?.show(taskRunning)
-                }
-            }
-            ACTION_APP_FOREGROUNDED -> {
-                isForegroundAppVisible = true
-                overlay?.hide()
-            }
-            ACTION_START_SCREEN_SHARE -> {
-                val resultCode = intent.getIntExtra(EXTRA_PROJECTION_CODE, Activity.RESULT_CANCELED)
-                @Suppress("DEPRECATION")
-                val data: Intent? = intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
-                if (resultCode == Activity.RESULT_OK && data != null) {
-                    activeProjection = true
-                    startForegroundWithTypes(
-                        buildNotification(
-                            isMuted = app.container.liveSessionManager.callState.value.isMuted,
-                            modeTitle = app.container.liveSessionManager.callState.value.modeTitleBn,
-                            statusLabel = "স্ক্রিন শেয়ার চলছে"
-                        )
-                    )
-                    val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                    val projection = mpm.getMediaProjection(resultCode, data)
-                    if (projection != null) {
-                        app.container.liveSessionManager.attachMediaProjection(projection)
-                    }
-                }
-            }
-            ACTION_STOP_SCREEN_SHARE -> {
-                activeProjection = false
-                app.container.liveSessionManager.stopScreenShare()
-                startForegroundWithTypes(
-                    buildNotification(
-                        isMuted = app.container.liveSessionManager.callState.value.isMuted,
-                        modeTitle = app.container.liveSessionManager.callState.value.modeTitleBn,
-                        statusLabel = app.container.liveSessionManager.callState.value.status.labelBn
-                    )
-                )
             }
             ACTION_UPDATE_CAMERA -> {
                 activeCamera = intent.getBooleanExtra(EXTRA_USE_CAMERA, false)
@@ -166,9 +104,6 @@ class CallForegroundService : Service() {
             PackageManager.PERMISSION_GRANTED
         ) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-        }
-        if (activeProjection) {
-            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && types != 0) {
@@ -223,7 +158,7 @@ class CallForegroundService : Service() {
                 if (isMuted) "আনমিউট" else "মিউট",
                 muteIntent
             )
-            .addAction(0, "কল কাটুন", endIntent)
+            .addAction(0, "শেষ করুন", endIntent)
             .build()
     }
 
@@ -234,19 +169,17 @@ class CallForegroundService : Service() {
             getString(R.string.call_notification_channel_name),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "আয়শা লাইভ অডিও ও ভিডিও কলের চলমান বিজ্ঞপ্তি"
+            description = "আয়শা লাইভ অডিও ও ভিডিওর চলমান বিজ্ঞপ্তি"
         }
         nm.createNotificationChannel(channel)
     }
 
     private fun stopSelfCleanly() {
-        overlay?.hide()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        overlay?.hide()
         observerJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
@@ -259,15 +192,9 @@ class CallForegroundService : Service() {
         const val ACTION_START_CALL = "com.example.live.START_CALL"
         const val ACTION_TOGGLE_MUTE = "com.example.live.TOGGLE_MUTE"
         const val ACTION_END_CALL = "com.example.live.END_CALL"
-        const val ACTION_APP_BACKGROUNDED = "com.example.live.APP_BG"
-        const val ACTION_APP_FOREGROUNDED = "com.example.live.APP_FG"
-        const val ACTION_START_SCREEN_SHARE = "com.example.live.START_SCREEN_SHARE"
-        const val ACTION_STOP_SCREEN_SHARE = "com.example.live.STOP_SCREEN_SHARE"
         const val ACTION_UPDATE_CAMERA = "com.example.live.UPDATE_CAMERA"
         const val ACTION_STOP_SERVICE = "com.example.live.STOP_SERVICE"
 
         const val EXTRA_USE_CAMERA = "use_camera"
-        const val EXTRA_PROJECTION_CODE = "projection_code"
-        const val EXTRA_PROJECTION_DATA = "projection_data"
     }
 }

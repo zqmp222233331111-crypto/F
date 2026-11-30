@@ -11,19 +11,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         MemoryEntity::class,
         CustomCharacterEntity::class,
-        CallHistoryEntity::class,
-        BlockedAppEntity::class,
-        CreatorAuditEntity::class
+        CallHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AyeshaDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     abstract fun customCharacterDao(): CustomCharacterDao
     abstract fun callHistoryDao(): CallHistoryDao
-    abstract fun blockedAppDao(): BlockedAppDao
-    abstract fun creatorAuditDao(): CreatorAuditDao
 
     companion object {
         @Volatile
@@ -52,6 +48,13 @@ abstract class AyeshaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS blocked_apps")
+                db.execSQL("DROP TABLE IF EXISTS creator_audits")
+            }
+        }
+
         fun getInstance(context: Context): AyeshaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -59,7 +62,8 @@ abstract class AyeshaDatabase : RoomDatabase() {
                     AyeshaDatabase::class.java,
                     "ayesha_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }
             }
