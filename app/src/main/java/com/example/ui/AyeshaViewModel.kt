@@ -19,6 +19,8 @@ import com.example.live.CallType
 import com.example.live.DailyGreetingScheduler
 import com.example.live.LiveCallUiState
 import com.example.persona.AyeshaMode
+import com.example.persona.AyeshaOutfit
+import com.example.persona.DateScenario
 import com.example.persona.VoiceCatalog
 import com.example.persona.VoiceOption
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -136,14 +138,17 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectMode(mode: AyeshaMode, customCharId: String? = null) {
-        val current = settings.value
-        if (mode.isRelationshipMode && !current.relationshipNoticeShown) {
-            _showRelationshipNoticeMode.value = mode
-            return
-        }
         viewModelScope.launch {
             settingsRepo.setSelectedMode(mode.id, customCharId)
         }
+    }
+
+    fun setDateScenario(scenario: DateScenario) {
+        viewModelScope.launch { settingsRepo.setSelectedDateScenario(scenario.id) }
+    }
+
+    fun setSelectedOutfit(outfit: AyeshaOutfit) {
+        viewModelScope.launch { settingsRepo.setSelectedOutfitId(outfit.id) }
     }
 
     fun confirmRelationshipNoticeAndSelect() {

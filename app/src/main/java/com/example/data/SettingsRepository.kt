@@ -58,7 +58,10 @@ data class UserSettings(
     val accentTheme: AccentTheme = AccentTheme.VIOLET_PINK,
     val dailyGreetingEnabled: Boolean = false,
     val voicePitch: Float = 1.0f,
-    val voiceSpeed: Float = 1.0f
+    val voiceSpeed: Float = 1.0f,
+    val bondPoints: Int = 0,
+    val selectedDateScenarioId: String = "cozy_room",
+    val selectedOutfitId: String = "white_floral"
 )
 
 class SettingsRepository(private val context: Context) {
@@ -81,6 +84,9 @@ class SettingsRepository(private val context: Context) {
         val DAILY_GREETING_ENABLED = booleanPreferencesKey("daily_greeting_enabled")
         val VOICE_PITCH = floatPreferencesKey("voice_pitch")
         val VOICE_SPEED = floatPreferencesKey("voice_speed")
+        val BOND_POINTS = intPreferencesKey("bond_points")
+        val SELECTED_DATE_SCENARIO_ID = stringPreferencesKey("selected_date_scenario_id")
+        val SELECTED_OUTFIT_ID = stringPreferencesKey("selected_outfit_id")
     }
 
     val settings: Flow<UserSettings> = context.ayeshaDataStore.data.map { prefs ->
@@ -106,7 +112,10 @@ class SettingsRepository(private val context: Context) {
             accentTheme = AccentTheme.fromId(prefs[Keys.ACCENT_THEME]),
             dailyGreetingEnabled = prefs[Keys.DAILY_GREETING_ENABLED] ?: false,
             voicePitch = (prefs[Keys.VOICE_PITCH] ?: 1.0f).coerceIn(0.85f, 1.18f),
-            voiceSpeed = (prefs[Keys.VOICE_SPEED] ?: 1.0f).coerceIn(0.88f, 1.15f)
+            voiceSpeed = (prefs[Keys.VOICE_SPEED] ?: 1.0f).coerceIn(0.88f, 1.15f),
+            bondPoints = (prefs[Keys.BOND_POINTS] ?: 0).coerceAtLeast(0),
+            selectedDateScenarioId = prefs[Keys.SELECTED_DATE_SCENARIO_ID] ?: "cozy_room",
+            selectedOutfitId = prefs[Keys.SELECTED_OUTFIT_ID] ?: "white_floral"
         )
     }
 
@@ -179,6 +188,22 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setVoiceSpeed(speed: Float) {
         context.ayeshaDataStore.edit { it[Keys.VOICE_SPEED] = speed.coerceIn(0.88f, 1.15f) }
+    }
+
+    suspend fun addBondPoints(delta: Int) {
+        if (delta <= 0) return
+        context.ayeshaDataStore.edit { prefs ->
+            val current = (prefs[Keys.BOND_POINTS] ?: 0).coerceAtLeast(0)
+            prefs[Keys.BOND_POINTS] = (current + delta).coerceAtMost(9999)
+        }
+    }
+
+    suspend fun setSelectedDateScenario(scenarioId: String) {
+        context.ayeshaDataStore.edit { it[Keys.SELECTED_DATE_SCENARIO_ID] = scenarioId }
+    }
+
+    suspend fun setSelectedOutfitId(outfitId: String) {
+        context.ayeshaDataStore.edit { it[Keys.SELECTED_OUTFIT_ID] = outfitId }
     }
 
     suspend fun resetAll() {

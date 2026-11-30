@@ -81,11 +81,11 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `home screen renders only the 3 companion mode chips`() {
+    fun `home screen renders dating profile hero, bond card, date moods, and only 3 mode chips`() {
         composeTestRule.setContent {
             AyeshaTheme {
                 HomeScreen(
-                    settings = UserSettings(selectedModeId = "girlfriend"),
+                    settings = UserSettings(selectedModeId = "girlfriend", bondPoints = 90),
                     customCharacters = emptyList(),
                     isKeyVerified = true,
                     onSelectMode = { _, _ -> },
@@ -98,6 +98,7 @@ class ExampleRobolectricTest {
             }
         }
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("dating_profile_hero").assertIsDisplayed()
         composeTestRule.onNodeWithTag("home_mode_chips_row").performScrollTo()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("mode_chip_girlfriend").performScrollTo().assertIsDisplayed()
@@ -105,6 +106,8 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("mode_chip_custom").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("mode_chip_assistant").assertDoesNotExist()
         composeTestRule.onNodeWithTag("mode_chip_islamic").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("date_scenario_row").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("bond_progress_card").performScrollTo().assertIsDisplayed()
     }
 
     @Test

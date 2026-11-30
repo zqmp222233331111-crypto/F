@@ -318,6 +318,8 @@ fun AyeshaAppRoot(viewModel: AyeshaViewModel) {
                                                 customCharacters = customCharacters,
                                                 isKeyVerified = isKeyVerified,
                                                 onSelectMode = { m, cId -> viewModel.selectMode(m, cId) },
+                                                onSelectDateScenario = { viewModel.setDateScenario(it) },
+                                                onSelectOutfit = { viewModel.setSelectedOutfit(it) },
                                                 onSaveCustomCharacter = { id, n, r, cu, l, v, i, d, f, e, s, t, onSaved ->
                                                     viewModel.saveCustomCharacter(
                                                         existingId = id,

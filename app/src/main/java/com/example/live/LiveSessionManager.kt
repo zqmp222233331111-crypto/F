@@ -10,6 +10,8 @@ import com.example.data.SettingsRepository
 import com.example.persona.AyeshaEmotion
 import com.example.persona.AyeshaMode
 import com.example.persona.AyeshaOutfit
+import com.example.persona.BondStage
+import com.example.persona.DateScenario
 import com.example.persona.SystemInstructionBuilder
 import com.example.persona.VoiceCatalog
 import kotlinx.coroutines.CoroutineScope
@@ -119,11 +121,17 @@ class LiveSessionManager(
                 emptyList()
             }
 
-            val initialOutfit = if (callType == CallType.VIDEO) {
+            val fallbackOutfit = if (callType == CallType.VIDEO) {
                 AyeshaOutfit.YELLOW
             } else {
                 AyeshaOutfit.WHITE_FLORAL
             }
+            val initialOutfit = AyeshaOutfit.entries.firstOrNull {
+                it.id.equals(settings.selectedOutfitId, ignoreCase = true)
+            } ?: fallbackOutfit
+
+            val dateScenario = DateScenario.fromId(settings.selectedDateScenarioId)
+            val bondStage = BondStage.fromPoints(settings.bondPoints)
 
             val instruction = SystemInstructionBuilder.build(
                 settings = settings,
@@ -194,7 +202,12 @@ class LiveSessionManager(
                 }
             )
             liveClient = client
-            val initialGreeting = SystemInstructionBuilder.buildInitialGreeting(mode, customChar)
+            val initialGreeting = SystemInstructionBuilder.buildInitialGreeting(
+                mode = mode,
+                customCharacter = customChar,
+                dateScenario = dateScenario,
+                bondStage = bondStage
+            )
             client.connect(
                 LiveSessionConfig(
                     apiKey = apiKey,
@@ -419,6 +432,11 @@ class LiveSessionManager(
                     characterName = snapshot.characterName
                 )
 
+                if (duration >= 8L) {
+                    val timePoints = (6 + (duration / 15L).toInt()).coerceIn(6, 40)
+                    settingsRepository.addBondPoints(timePoints)
+                }
+
                 if (duration >= 8L && transcriptSnapshot.length >= 25) {
                     val settings = settingsRepository.settings.first()
                     val apiKey = keystoreManager.getApiKey()
@@ -432,6 +450,9 @@ class LiveSessionManager(
                         )
                         extracted.forEach { fact ->
                             repository.saveMemory(charIdSnapshot, fact.key, fact.value)
+                        }
+                        if (extracted.isNotEmpty()) {
+                            settingsRepository.addBondPoints((extracted.size * 2).coerceAtMost(10))
                         }
                     }
                 }

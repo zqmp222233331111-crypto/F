@@ -13,6 +13,8 @@ import com.example.live.LiveWebSearchService
 import com.example.persona.AyeshaEmotion
 import com.example.persona.AyeshaMode
 import com.example.persona.AyeshaOutfit
+import com.example.persona.BondStage
+import com.example.persona.DateScenario
 import com.example.persona.SystemInstructionBuilder
 import com.example.persona.VoiceCatalog
 import kotlinx.coroutines.test.runTest
@@ -65,7 +67,7 @@ class AyeshaCoreTests {
     }
 
     @Test
-    fun `only 3 companion modes exist and legacy mode IDs safely default to Girlfriend`() {
+    fun `only 3 dating modes exist, legacy IDs default to Girlfriend, and bond stages progress with points`() {
         assertEquals(3, AyeshaMode.entries.size)
         assertEquals(
             listOf(AyeshaMode.GIRLFRIEND, AyeshaMode.WIFE, AyeshaMode.CUSTOM),
@@ -77,6 +79,13 @@ class AyeshaCoreTests {
         assertEquals(AyeshaMode.GIRLFRIEND, AyeshaMode.fromId(null))
         assertEquals(AyeshaMode.WIFE, AyeshaMode.fromId("wife"))
         assertEquals(AyeshaMode.CUSTOM, AyeshaMode.fromId("custom"))
+
+        assertEquals(BondStage.FIRST_SPARK, BondStage.fromPoints(0))
+        assertEquals(BondStage.GROWING_PULL, BondStage.fromPoints(45))
+        assertEquals(BondStage.DEEP_LOVE, BondStage.fromPoints(95))
+        assertEquals(BondStage.SOUL_BOND, BondStage.fromPoints(200))
+        assertEquals(BondStage.INSEPARABLE, BondStage.fromPoints(350))
+        assertEquals(DateScenario.RAINY_EVENING, DateScenario.fromId("rainy_evening"))
     }
 
     @Test
@@ -148,7 +157,7 @@ class AyeshaCoreTests {
         }
 
         val gfInstruction = SystemInstructionBuilder.build(
-            settings = UserSettings(memoryEnabled = true),
+            settings = UserSettings(memoryEnabled = true, bondPoints = 100, selectedDateScenarioId = "rainy_evening"),
             mode = AyeshaMode.GIRLFRIEND,
             customCharacter = null,
             memories = listOf(MemoryEntity(characterId = "mode_girlfriend", factKey = "name", factValue = "রাফি")),
@@ -157,20 +166,26 @@ class AyeshaCoreTests {
         )
         assertTrue(gfInstruction.contains("STRICT ZERO-CALL RULE"))
         assertTrue(gfInstruction.contains("বস"))
-        assertTrue(gfInstruction.contains("WARMTH AMPLIFIER"))
+        assertTrue(gfInstruction.contains("2X RECIPROCITY RULE"))
+        assertTrue(gfInstruction.contains("MUTUAL ATTRACTION"))
+        assertTrue(gfInstruction.contains("GIRLFRIEND-STYLE FIGHTING"))
+        assertTrue(gfInstruction.contains("গভীর ভালোবাসা"))
+        assertTrue(gfInstruction.contains("বৃষ্টির সন্ধ্যা"))
         assertTrue(gfInstruction.contains("CURRENTLY WEARING RIGHT NOW: `magenta_halter_saree`"))
-        assertTrue(gfInstruction.contains("Figure & silhouette highlight"))
         assertTrue(gfInstruction.contains("রাফি"))
-        assertTrue(gfInstruction.contains("change_ayesha_outfit"))
-        assertTrue(gfInstruction.contains("set_ayesha_emotion"))
         assertTrue(gfInstruction.contains("999"))
 
-        val gfGreeting = SystemInstructionBuilder.buildInitialGreeting(AyeshaMode.GIRLFRIEND, null)
+        val gfGreeting = SystemInstructionBuilder.buildInitialGreeting(
+            AyeshaMode.GIRLFRIEND,
+            null,
+            DateScenario.RAINY_EVENING,
+            BondStage.DEEP_LOVE
+        )
         assertTrue(gfGreeting.contains("বস"))
-        assertTrue(gfGreeting.contains("একই ঘরের ভেতরে"))
+        assertTrue(gfGreeting.contains("বৃষ্টির সন্ধ্যা"))
 
         val wifeInstruction = SystemInstructionBuilder.build(
-            settings = UserSettings(),
+            settings = UserSettings(bondPoints = 200),
             mode = AyeshaMode.WIFE,
             customCharacter = null,
             memories = emptyList(),
@@ -178,7 +193,8 @@ class AyeshaCoreTests {
             initialOutfit = AyeshaOutfit.ROYAL_BLUE_SAREE
         )
         assertTrue(wifeInstruction.contains("সোনা"))
-        assertTrue(wifeInstruction.contains("SAME-ROOM CO-PRESENCE"))
+        assertTrue(wifeInstruction.contains("WIFE-STYLE FIGHTING"))
+        assertTrue(wifeInstruction.contains("প্রাণের বাঁধন"))
         assertTrue(wifeInstruction.contains("royal_blue_saree"))
 
         val wifeGreeting = SystemInstructionBuilder.buildInitialGreeting(AyeshaMode.WIFE, null)
