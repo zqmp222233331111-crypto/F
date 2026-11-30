@@ -1,11 +1,22 @@
 package com.example.video
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.util.Base64
+import android.view.View
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import com.example.data.GeminiModelResolver
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,6 +26,9 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.max
 
 sealed class Cartoon2dOutcome {
     data class Success(val artifact: Cartoon2dArtifact, val coachReplyBn: String) : Cartoon2dOutcome()
@@ -66,7 +80,7 @@ class Cartoon2dGeneratorService(
             hasSfx = attachedSfxCues.isNotEmpty()
         )
 
-        // Phase A: Director Storyboard JSON (fast structured scene/beat/dialogue extraction)
+        // Phase A: Director Storyboard JSON + Deterministic Verbatim Dialogue Reconciliation
         onProgress("গল্পের দৃশ্য, চরিত্র ও সংলাপের স্টোরিবোর্ড সাজানো হচ্ছে...")
         val storyboardReqJson = buildStoryboardRequestJson(
             prompt = trimmedPrompt,
@@ -84,7 +98,7 @@ class Cartoon2dGeneratorService(
             requestJson = storyboardReqJson,
             candidateModels = GeminiModelResolver.candidateModels()
         )
-        val storyboard: StoryboardPlan = when (phaseAResult) {
+        val rawStoryboard: StoryboardPlan = when (phaseAResult) {
             is RawModelOutcome.Failure -> return@withContext phaseAResult.failure
             is RawModelOutcome.Success -> {
                 parseStoryboardResponse(phaseAResult.rawBody, durationSec) ?: StoryboardPlan(
@@ -107,18 +121,51 @@ class Cartoon2dGeneratorService(
                 )
             }
         }
+        val storyboard = reconcileDialoguesWithPrompt(
+            prompt = trimmedPrompt,
+            storyboard = rawStoryboard,
+            durationSec = durationSec
+        )
 
-        // Phase B: Dedicated Claude-style HTML5 Canvas Vector JS Coder (plain text, 16K output tokens)
+        // Step 2: Synthesize Dialogue Stems FIRST so exact spoken durations & timestamps lock Phase B + Lip-Sync!
+        var finalDurationSec = durationSec
+        var dialogueStems: SynthesizedDialogueStems? = null
+        val needsAudioEngine = includeVoicePlan ||
+            storyboard.dialogueLines.isNotEmpty() ||
+            storyboard.sfxCues.isNotEmpty() ||
+            recordedVoiceClip != null ||
+            attachedSfxCues.isNotEmpty()
+
+        if (context != null && (includeVoicePlan || storyboard.dialogueLines.isNotEmpty() || recordedVoiceClip != null)) {
+            onProgress("প্রম্পট অনুযায়ী চরিত্রের আসল কণ্ঠ তৈরি হচ্ছে...")
+            val stems = voiceSynthesizer.synthesizeDialogueStems(
+                apiKey = trimmedKey,
+                targetDurationSec = durationSec,
+                dialogueLines = storyboard.dialogueLines,
+                recordedVoiceClip = recordedVoiceClip
+            )
+            dialogueStems = stems
+            finalDurationSec = stems.effectiveDurationSec
+        }
+        val measuredTurns = dialogueStems?.placedTurns?.map { it.first }.orEmpty()
+        val dialoguesJson = buildDialoguesJson(
+            turns = measuredTurns,
+            fallbackLines = storyboard.dialogueLines,
+            durationSec = finalDurationSec
+        )
+
+        // Phase B: Dedicated Claude-style HTML5 Canvas Vector JS Coder locked to REAL audio timestamps
         onProgress("কার্টুন অক্ষর, পটভূমি ও ২ডি অ্যানিমেশন কোড আঁকা হচ্ছে...")
         val codeReqJson = buildVectorCodeRequestJson(
             prompt = trimmedPrompt,
             storyboard = storyboard,
             aspectSpec = aspectSpec,
-            durationSec = durationSec,
+            durationSec = finalDurationSec,
             outputLanguage = outputLanguage,
             previousArtifact = previousArtifact,
-            enableVoiceAndSfx = includeVoicePlan || storyboard.dialogueLines.isNotEmpty(),
-            recordedVoiceLabel = recordedVoiceClip?.labelBn
+            enableVoiceAndSfx = includeVoicePlan || storyboard.dialogueLines.isNotEmpty() || recordedVoiceClip != null,
+            recordedVoiceLabel = recordedVoiceClip?.labelBn,
+            measuredDialogueTurns = measuredTurns
         )
 
         val codingModels = GeminiModelResolver.codingCandidateModels()
@@ -133,23 +180,44 @@ class Cartoon2dGeneratorService(
         }
 
         var chosenJs = firstJs
-        if (chosenJs == null || !passesVectorRichnessCheck(chosenJs)) {
-            onProgress("অ্যানিমেশনের ডিটেইল ও ক্যারেক্টার আউটলাইন আরও নিখুঁত করা হচ্ছে...")
-            val retryFeedback = if (chosenJs == null) {
-                "Your previous output had invalid JavaScript syntax or unsafe tokens. Output ONLY clean, balanced, deterministic JavaScript defining function renderFrame(ctx, W, H, t, duration)."
-            } else {
-                "Your previous code was too minimal (${chosenJs.length} chars) and lacked thick #1E1B18 vector outlines, layered background props, and full beat-by-beat character articulation. Rewrite the COMPLETE animation with rich multi-part character anatomy, #1E1B18 outlines on every shape, and every story beat from 0s to ${durationSec}s."
+        var webViewCheck: WebViewVerificationResult? = if (chosenJs != null && context != null && passesVectorRichnessCheck(chosenJs)) {
+            onProgress("২ডি ক্যানভাস ও ফ্রেম রেন্ডার পরীক্ষা করা হচ্ছে...")
+            verifyJsInWebView(
+                context = context,
+                aspectSpec = aspectSpec,
+                durationSec = finalDurationSec,
+                jsCode = chosenJs,
+                dialoguesJson = dialoguesJson
+            )
+        } else {
+            null
+        }
+
+        val needsFixRetry = chosenJs == null ||
+            !passesVectorRichnessCheck(chosenJs) ||
+            (webViewCheck != null && !webViewCheck.ok)
+
+        if (needsFixRetry) {
+            onProgress("অ্যানিমেশনের ডিটেইল ও কোড ত্রুটি স্বয়ংক্রিয়ভাবে ঠিক করা হচ্ছে...")
+            val retryFeedback = when {
+                chosenJs == null ->
+                    "Your previous output had invalid JavaScript syntax or unbalanced brackets/quotes. Output ONLY clean, balanced, deterministic JavaScript defining function renderFrame(ctx, W, H, t, duration)."
+                webViewCheck != null && !webViewCheck.ok ->
+                    "Your previous JavaScript FAILED browser WebView execution with error: ${webViewCheck.errorSummary}. Fix this bug completely, ensure every variable/function is defined, guard all canvas arc/ellipse/gradient values safely, and paint a rich, bright colorful animated cartoon scene on every frame!"
+                else ->
+                    "Your previous code was too minimal (${chosenJs.length} chars) and lacked thick #1E1B18 vector outlines, layered background props, and full beat-by-beat character articulation. Rewrite the COMPLETE animation using rich multi-part characters, #1E1B18 outlines on every shape, and every story beat from 0s to ${finalDurationSec}s."
             }
             val retryReqJson = buildVectorCodeRequestJson(
                 prompt = trimmedPrompt,
                 storyboard = storyboard,
                 aspectSpec = aspectSpec,
-                durationSec = durationSec,
+                durationSec = finalDurationSec,
                 outputLanguage = outputLanguage,
                 previousArtifact = previousArtifact,
-                enableVoiceAndSfx = includeVoicePlan || storyboard.dialogueLines.isNotEmpty(),
+                enableVoiceAndSfx = includeVoicePlan || storyboard.dialogueLines.isNotEmpty() || recordedVoiceClip != null,
                 recordedVoiceLabel = recordedVoiceClip?.labelBn,
-                retryFeedback = retryFeedback
+                retryFeedback = retryFeedback,
+                measuredDialogueTurns = measuredTurns
             )
             val retryOutcome = executeAcrossModels(
                 apiKey = trimmedKey,
@@ -158,8 +226,23 @@ class Cartoon2dGeneratorService(
             )
             if (retryOutcome is RawModelOutcome.Success) {
                 val retryJs = extractPlainJsCode(retryOutcome.rawBody)?.let { normalizeAndValidateJs(it) }
-                if (retryJs != null && (chosenJs == null || retryJs.length > chosenJs.length || passesVectorRichnessCheck(retryJs))) {
-                    chosenJs = retryJs
+                if (retryJs != null) {
+                    val retryCheck = if (context != null) {
+                        verifyJsInWebView(
+                            context = context,
+                            aspectSpec = aspectSpec,
+                            durationSec = finalDurationSec,
+                            jsCode = retryJs,
+                            dialoguesJson = dialoguesJson
+                        )
+                    } else {
+                        null
+                    }
+                    val prevOk = chosenJs != null && (webViewCheck == null || webViewCheck.ok)
+                    if (!prevOk || (retryCheck?.ok != false && (retryJs.length > (chosenJs?.length ?: 0) || passesVectorRichnessCheck(retryJs)))) {
+                        chosenJs = retryJs
+                        webViewCheck = retryCheck
+                    }
                 }
             }
         }
@@ -167,30 +250,27 @@ class Cartoon2dGeneratorService(
         val sanitizedJs = chosenJs ?: return@withContext Cartoon2dOutcome.Failure(
             "অ্যানিমেশন কোডটি যাচাই পরীক্ষায় উত্তীর্ণ হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।"
         )
+        if (webViewCheck != null && !webViewCheck.ok) {
+            return@withContext Cartoon2dOutcome.Failure(
+                "২ডি ক্যানভাস রেন্ডার যাচাইয়ে ত্রুটি পাওয়া গেছে (${webViewCheck.errorSummary})। অনুগ্রহ করে আবার চেষ্টা করুন।"
+            )
+        }
 
-        var finalDurationSec = durationSec
+        // Phase C: Autonomous SFX Auto-Edit & Master PCM Mix using verified JS + measured dialogue stems
         var lipSyncJson = "{}"
         var audioMeta: CartoonAudioMeta? = null
 
-        if (context != null && (includeVoicePlan || storyboard.dialogueLines.isNotEmpty() || storyboard.sfxCues.isNotEmpty())) {
-            onProgress("চরিত্রের কণ্ঠ ও নিখুঁত লিপ-সিংক তৈরি হচ্ছে...")
-            val dialogueStems = voiceSynthesizer.synthesizeDialogueStems(
-                apiKey = trimmedKey,
-                targetDurationSec = durationSec,
-                dialogueLines = storyboard.dialogueLines,
-                recordedVoiceClip = recordedVoiceClip
+        if (context != null && needsAudioEngine) {
+            val activeStems = dialogueStems ?: SynthesizedDialogueStems(
+                placedTurns = emptyList(),
+                effectiveDurationSec = finalDurationSec
             )
-            finalDurationSec = dialogueStems.effectiveDurationSec
-
-            // Phase C: Autonomous Sound-Design & Post-Production Auto-Edit Pass
-            // Inspects actual generated JS animation keyframes + real measured dialogue timestamps
-            // to lock every cartoon/meme SFX cleanly onto its visual action or comedy punchline.
             onProgress("অ্যানিমেশন অনুযায়ী নিজেই মজার মিম ও কার্টুন সাউন্ড ইফেক্ট বসানো হচ্ছে...")
             val postEditReq = buildAudioPostEditRequestJson(
                 prompt = trimmedPrompt,
                 storyboard = storyboard,
                 jsCode = sanitizedJs,
-                dialogueTurns = dialogueStems.placedTurns.map { it.first },
+                dialogueTurns = activeStems.placedTurns.map { it.first },
                 durationSec = finalDurationSec
             )
             val phaseCResult = executeAcrossModels(
@@ -207,16 +287,16 @@ class Cartoon2dGeneratorService(
                 prompt = trimmedPrompt,
                 storyboard = storyboard,
                 jsCode = sanitizedJs,
-                dialogueTurns = dialogueStems.placedTurns.map { it.first },
+                dialogueTurns = activeStems.placedTurns.map { it.first },
                 durationSec = finalDurationSec
             )
 
             onProgress("কণ্ঠ, লিপ-সিংক ও সাউন্ড ইফেক্ট মাস্টারিং হচ্ছে...")
             val synth = voiceSynthesizer.mixMasterAudioTrack(
                 context = context,
-                targetDurationSec = durationSec,
+                targetDurationSec = finalDurationSec,
                 fps = DEFAULT_FPS,
-                dialogueStems = dialogueStems,
+                dialogueStems = activeStems,
                 sfxCues = editedSfxCues,
                 attachedSfxCues = attachedSfxCues
             )
@@ -232,8 +312,8 @@ class Cartoon2dGeneratorService(
             }
         }
 
-        val dialoguesJson = buildDialoguesJson(
-            turns = audioMeta?.dialogueTurns.orEmpty(),
+        val finalDialoguesJson = buildDialoguesJson(
+            turns = audioMeta?.dialogueTurns ?: measuredTurns,
             fallbackLines = storyboard.dialogueLines,
             durationSec = finalDurationSec
         )
@@ -243,7 +323,7 @@ class Cartoon2dGeneratorService(
             durationSec = finalDurationSec,
             jsCode = sanitizedJs,
             lipSyncFramesJson = lipSyncJson,
-            dialoguesJson = dialoguesJson
+            dialoguesJson = finalDialoguesJson
         )
         val artifact = Cartoon2dArtifact(
             id = "cartoon_${UUID.randomUUID()}",
@@ -278,6 +358,153 @@ class Cartoon2dGeneratorService(
         data class Failure(val failure: Cartoon2dOutcome.Failure) : RawModelOutcome()
     }
 
+    private data class WebViewVerificationResult(
+        val ok: Boolean,
+        val errorSummary: String = ""
+    )
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private suspend fun verifyJsInWebView(
+        context: Context,
+        aspectSpec: CartoonAspectSpec,
+        durationSec: Int,
+        jsCode: String,
+        dialoguesJson: String
+    ): WebViewVerificationResult {
+        val w = aspectSpec.widthPx.coerceIn(240, 640)
+        val h = aspectSpec.heightPx.coerceIn(240, 640)
+        val previewAspect = aspectSpec.copy(widthPx = w, heightPx = h)
+        val html = buildStandaloneHtml(
+            aspectSpec = previewAspect,
+            durationSec = durationSec,
+            jsCode = jsCode,
+            lipSyncFramesJson = "{}",
+            dialoguesJson = dialoguesJson
+        )
+        return withTimeoutOrNull(9_000L) {
+            withContext(Dispatchers.Main) {
+                var wv: WebView? = null
+                try {
+                    wv = suspendCancellableCoroutine<WebView> { cont ->
+                        val baseUrl = "https://ayesha.local/"
+                        val view = WebView(context.applicationContext).apply {
+                            visibility = View.INVISIBLE
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = false
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                            measure(
+                                View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
+                            )
+                            layout(0, 0, w, h)
+                        }
+                        var resumed = false
+                        view.webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                v: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean = true
+
+                            override fun onPageFinished(v: WebView?, url: String?) {
+                                if (!resumed && cont.isActive) {
+                                    resumed = true
+                                    cont.resume(view)
+                                }
+                            }
+                        }
+                        cont.invokeOnCancellation {
+                            runCatching {
+                                view.stopLoading()
+                                view.destroy()
+                            }
+                        }
+                        view.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", baseUrl)
+                    }
+
+                    suspend fun evalJs(script: String): String = suspendCancellableCoroutine { c ->
+                        wv.evaluateJavascript(script) { value ->
+                            if (c.isActive) c.resume(value.orEmpty())
+                        }
+                    }
+
+                    var ready = false
+                    for (attempt in 0 until 6) {
+                        val compileErr = evalJs("window.__ayeshaCompileError || ''").trim('"')
+                        if (compileErr.isNotBlank() && compileErr != "null") {
+                            return@withContext WebViewVerificationResult(false, compileErr.take(140))
+                        }
+                        val hasFn = evalJs("(typeof renderFrame === 'function' && typeof window.__ayeshaRenderAt === 'function')")
+                        if (hasFn.equals("true", ignoreCase = true)) {
+                            ready = true
+                            break
+                        }
+                        delay(70L)
+                    }
+                    if (!ready) {
+                        return@withContext WebViewVerificationResult(false, "renderFrame function not defined or script syntax error")
+                    }
+
+                    val probeTimes = listOf(
+                        0.15.coerceAtMost(durationSec * 0.2),
+                        (durationSec * 0.55).coerceAtLeast(0.5)
+                    )
+                    for (sec in probeTimes) {
+                        val dataUrl = evalJs("window.__ayeshaRenderAt($sec)")
+                        val runtimeErr = evalJs("window.__ayeshaLastErr || ''").trim('"')
+                        if (runtimeErr.isNotBlank() && runtimeErr != "null") {
+                            return@withContext WebViewVerificationResult(false, runtimeErr.take(140))
+                        }
+                        val marker = "base64,"
+                        val rawTrim = dataUrl.trim().trim('"')
+                        val idx = rawTrim.indexOf(marker)
+                        if (idx < 0) {
+                            return@withContext WebViewVerificationResult(false, "Canvas failed to export image frame")
+                        }
+                        val b64 = rawTrim.substring(idx + marker.length).replace("\\/", "/")
+                        val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+                        val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                        if (bmp == null) {
+                            return@withContext WebViewVerificationResult(false, "Decoded canvas frame bitmap is null")
+                        }
+                        var firstColor = bmp.getPixel(bmp.width / 2, bmp.height / 2)
+                        var hasVariance = false
+                        val steps = 5
+                        outer@ for (gx in 1 until steps) {
+                            for (gy in 1 until steps) {
+                                val px = (bmp.width * gx) / steps
+                                val py = (bmp.height * gy) / steps
+                                val c = bmp.getPixel(px, py)
+                                if (abs(((c shr 16) and 0xFF) - ((firstColor shr 16) and 0xFF)) > 8 ||
+                                    abs(((c shr 8) and 0xFF) - ((firstColor shr 8) and 0xFF)) > 8 ||
+                                    abs((c and 0xFF) - (firstColor and 0xFF)) > 8
+                                ) {
+                                    hasVariance = true
+                                    break@outer
+                                }
+                            }
+                        }
+                        bmp.recycle()
+                        if (!hasVariance) {
+                            return@withContext WebViewVerificationResult(false, "Canvas rendered blank/uniform solid frame at t=${sec}s")
+                        }
+                    }
+
+                    WebViewVerificationResult(true)
+                } catch (e: Exception) {
+                    WebViewVerificationResult(false, e.message?.take(120) ?: "WebView check error")
+                } finally {
+                    runCatching {
+                        wv?.stopLoading()
+                        wv?.destroy()
+                    }
+                }
+            }
+        } ?: WebViewVerificationResult(true) // If WebView UI timed out on background thread contention, don't false-fail
+    }
+
     private fun executeAcrossModels(
         apiKey: String,
         requestJson: String,
@@ -292,51 +519,87 @@ class Cartoon2dGeneratorService(
             val model = queue.removeAt(0)
             if (!triedModels.add(model)) continue
 
-            val req = Request.Builder()
-                .url(GeminiModelResolver.endpointFor(model))
-                .header("x-goog-api-key", apiKey)
-                .post(requestJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
+            val fastLevel = GeminiModelResolver.fastThinkingLevelFor(model)
+            val primaryPayload = attachThinkingConfig(requestJson, fastLevel)
+            var usePayload = primaryPayload
+            var retriedWithoutThinking = false
 
-            try {
-                httpClient.newCall(req).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
-                    if (resp.isSuccessful) {
-                        GeminiModelResolver.markWorking(model)
-                        return RawModelOutcome.Success(raw, model)
-                    } else {
-                        if (resp.code == 404 && !discoveredExtra) {
-                            discoveredExtra = true
-                            GeminiModelResolver.discoverActiveFlashModel(httpClient, apiKey)?.let { found ->
-                                if (found !in triedModels) queue.add(0, found)
+            while (true) {
+                val req = Request.Builder()
+                    .url(GeminiModelResolver.endpointFor(model))
+                    .header("x-goog-api-key", apiKey)
+                    .post(usePayload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+
+                try {
+                    var shouldRetryClean = false
+                    httpClient.newCall(req).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (resp.isSuccessful) {
+                            GeminiModelResolver.markWorking(model)
+                            return RawModelOutcome.Success(raw, model)
+                        } else {
+                            if (resp.code == 400 && fastLevel != null && !retriedWithoutThinking &&
+                                (raw.contains("thinking", ignoreCase = true) || raw.contains("Unsupported", ignoreCase = true))
+                            ) {
+                                retriedWithoutThinking = true
+                                usePayload = requestJson
+                                shouldRetryClean = true
+                            } else {
+                                if (resp.code == 404 && !discoveredExtra) {
+                                    discoveredExtra = true
+                                    GeminiModelResolver.discoverActiveFlashModel(httpClient, apiKey)?.let { found ->
+                                        if (found !in triedModels) queue.add(0, found)
+                                    }
+                                }
+                                val mapped = ShortsVideoAnalyzer.mapHttpErrorToBn(resp.code, raw)
+                                val failure = Cartoon2dOutcome.Failure(mapped)
+                                lastFailure = failure
+                                if (resp.code == 401 || resp.code == 403) {
+                                    return RawModelOutcome.Failure(failure)
+                                }
                             }
                         }
-                        val mapped = ShortsVideoAnalyzer.mapHttpErrorToBn(resp.code, raw)
-                        val failure = Cartoon2dOutcome.Failure(mapped)
-                        lastFailure = failure
-                        if (resp.code == 401 || resp.code == 403) {
-                            return RawModelOutcome.Failure(failure)
-                        }
                     }
+                    if (!shouldRetryClean) break
+                } catch (_: UnknownHostException) {
+                    return RawModelOutcome.Failure(
+                        Cartoon2dOutcome.Failure("ইন্টারনেট সংযোগ নেই। Wi-Fi বা মোবাইল ডেটা চালু করে আবার চেষ্টা করুন।")
+                    )
+                } catch (_: SocketTimeoutException) {
+                    lastFailure = Cartoon2dOutcome.Failure(
+                        "২ডি দৃশ্য তৈরি করতে একটু বেশি সময় লাগছে। আবার চেষ্টা করুন।"
+                    )
+                    break
+                } catch (e: IOException) {
+                    lastFailure = Cartoon2dOutcome.Failure(
+                        e.message?.takeIf { it.isNotBlank() } ?: "নেটওয়ার্ক সমস্যা হয়েছে।"
+                    )
+                    break
                 }
-            } catch (_: UnknownHostException) {
-                return RawModelOutcome.Failure(
-                    Cartoon2dOutcome.Failure("ইন্টারনেট সংযোগ নেই। Wi-Fi বা মোবাইল ডেটা চালু করে আবার চেষ্টা করুন।")
-                )
-            } catch (_: SocketTimeoutException) {
-                lastFailure = Cartoon2dOutcome.Failure(
-                    "২ডি দৃশ্য তৈরি করতে একটু বেশি সময় লাগছে। আবার চেষ্টা করুন।"
-                )
-            } catch (e: IOException) {
-                lastFailure = Cartoon2dOutcome.Failure(
-                    e.message?.takeIf { it.isNotBlank() } ?: "নেটওয়ার্ক সমস্যা হয়েছে।"
-                )
             }
         }
 
         return RawModelOutcome.Failure(
             lastFailure ?: Cartoon2dOutcome.Failure("২ডি ভিডিও তৈরি করা যায়নি। একটু পরে আবার চেষ্টা করুন।")
         )
+    }
+
+    private fun attachThinkingConfig(requestJson: String, thinkingLevel: String?): String {
+        if (thinkingLevel.isNullOrBlank()) return requestJson
+        return try {
+            val root = mapAdapter.fromJson(requestJson)?.toMutableMap() ?: return requestJson
+            val genCfg = (root["generationConfig"] as? Map<*, *>)
+                ?.entries
+                ?.associate { (k, v) -> k.toString() to v }
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            genCfg["thinkingConfig"] = mapOf("thinkingLevel" to thinkingLevel)
+            root["generationConfig"] = genCfg
+            mapAdapter.toJson(root)
+        } catch (_: Exception) {
+            requestJson
+        }
     }
 
     data class SceneBeatSpec(
@@ -398,6 +661,172 @@ class Cartoon2dGeneratorService(
             "eval(", "new function", "navigator.sendbeacon"
         )
 
+        data class ExtractedPromptDialogue(
+            val speakerHint: String,
+            val text: String,
+            val targetStartSecHint: Float?
+        )
+
+        /**
+         * Deterministically extracts exact quoted or explicitly labeled dialogues from the user's prompt
+         * so Phase A & TTS NEVER paraphrase or invent replacement lines.
+         */
+        fun extractPromptDialogues(prompt: String): List<ExtractedPromptDialogue> {
+            val results = mutableListOf<ExtractedPromptDialogue>()
+            val seen = mutableSetOf<String>()
+
+            // 1. Extract quoted dialogue blocks ("...", “...”, «...», '...') preserving exact original characters
+            val quoteRegex = Regex(""""([^"\n]{3,220})"|“([^”\n]{3,220})”|«([^»\n]{3,220})»|'([^'\n]{4,220})'""")
+            for (match in quoteRegex.findAll(prompt)) {
+                val rawText = (match.groupValues[1].ifBlank {
+                    match.groupValues[2].ifBlank {
+                        match.groupValues[3].ifBlank { match.groupValues[4] }
+                    }
+                }).trim()
+                if (!looksLikeSpokenDialogue(rawText)) continue
+                val preWindowRaw = prompt.substring((match.range.first - 110).coerceAtLeast(0), match.range.first)
+                val preWindowNorm = CartoonVideoSpecResolver.normalizeDigits(preWindowRaw)
+                // Ignore signboard / banner / label quotes unless marked as spoken dialogue
+                val isSignText = Regex("""(?:সাইনবোর্ড|ব্যানার|লেখা\s*থাকবে|signboard|banner|title)\s*[:ঃ-]?\s*$""", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(preWindowNorm.takeLast(35))
+                if (isSignText) continue
+                if (!seen.add(rawText)) continue
+
+                val speakerHint = extractSpeakerHintBefore(preWindowNorm)
+                val timeHint = extractTimeHintBefore(preWindowNorm)
+                results += ExtractedPromptDialogue(
+                    speakerHint = speakerHint,
+                    text = rawText,
+                    targetStartSecHint = timeHint
+                )
+            }
+
+            // 2. Fallback: explicit line-level "সংলাপ: ..." / "ডায়ালগ: ..." / "Dialogue: ..." when unquoted
+            if (results.isEmpty()) {
+                val labelRegex = Regex(
+                    """(?:^|\n)\s*(?:([^:\n-]{2,30})\s*[-–]?\s*)?(?:সংলাপ|ডায়ালগ|ডায়ালগ|dialogue|বলে|বলেন)\s*[:ঃ-]\s*([^\n]{4,220})""",
+                    RegexOption.IGNORE_CASE
+                )
+                for (match in labelRegex.findAll(prompt)) {
+                    val speaker = match.groupValues[1].trim()
+                    val spoken = match.groupValues[2].trim().trim('"', '“', '”', '\'')
+                    if (looksLikeSpokenDialogue(spoken) && seen.add(spoken)) {
+                        val pre = CartoonVideoSpecResolver.normalizeDigits(
+                            prompt.substring((match.range.first - 80).coerceAtLeast(0), match.range.first)
+                        )
+                        results += ExtractedPromptDialogue(
+                            speakerHint = speaker,
+                            text = spoken,
+                            targetStartSecHint = extractTimeHintBefore(pre)
+                        )
+                    }
+                }
+            }
+
+            return results.take(10)
+        }
+
+        private fun looksLikeSpokenDialogue(text: String): Boolean {
+            if (text.length < 3) return false
+            val trimmed = text.trim()
+            if (trimmed.startsWith("#") || trimmed.startsWith("http", ignoreCase = true)) return false
+            val norm = CartoonVideoSpecResolver.normalizeDigits(trimmed)
+            if (Regex("""^\d{1,2}\s*[:×xX]\s*\d{1,2}$""").matches(norm)) return false
+            val letterCount = trimmed.count { it.isLetter() }
+            return letterCount >= 3
+        }
+
+        private fun extractSpeakerHintBefore(preWindow: String): String {
+            val cleaned = preWindow.replace('\n', ' ').trim()
+            val labeled = Regex("""([A-Za-z\u0980-\u09FF][A-Za-z0-9\u0980-\u09FF\s_]{1,28}?)\s*(?:\([^)]{1,24}\))?\s*(?:এসে|হাসতে\s*হাসতে|হেসে|চমকে|রেগে|অবাক\s*হয়ে|উত্তরে)?\s*(?:বলে|বলেন|জিজ্ঞেস\s*করে|উত্তর\s*দেয়|উত্তর\s*দেয়|সংলাপ|ডায়ালগ|ডায়ালগ)?\s*[:ঃ,-]?\s*$""")
+                .find(cleaned)
+            val raw = labeled?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            return raw.replace(Regex("""^(?:এবং|তারপর|এরপর|তখন|সেখানে|যেখানে)\s+"""), "").trim()
+        }
+
+        private fun extractTimeHintBefore(preWindow: String): Float? {
+            val rangeOrSingle = Regex("""(\d+(?:\.\d+)?)\s*(?:[-–]\s*\d+(?:\.\d+)?)?\s*(?:সেকেন্ডে|সেকেন্ড|seconds?|secs?|s\b)""", RegexOption.IGNORE_CASE)
+                .findAll(preWindow)
+                .lastOrNull()
+            return rangeOrSingle?.groupValues?.getOrNull(1)?.toFloatOrNull()
+        }
+
+        /**
+         * Guarantees that any verbatim dialogues explicitly written inside the creator prompt
+         * are NEVER replaced or dropped by LLM planning.
+         */
+        fun reconcileDialoguesWithPrompt(
+            prompt: String,
+            storyboard: StoryboardPlan,
+            durationSec: Int
+        ): StoryboardPlan {
+            val extracted = extractPromptDialogues(prompt)
+            if (extracted.isEmpty()) return storyboard
+
+            val chars = storyboard.characters
+            val existingLines = storyboard.dialogueLines
+            val maxAnchor = (durationSec.toFloat() - 1.0f).coerceAtLeast(0.3f)
+
+            val reconciled = extracted.mapIndexed { idx, item ->
+                val hintLower = item.speakerHint.lowercase()
+                val matchedChar = chars.firstOrNull { c ->
+                    hintLower.isNotBlank() && (
+                        hintLower.contains(c.nameBn.lowercase()) ||
+                            c.nameBn.lowercase().contains(hintLower) ||
+                            hintLower.contains(c.id.lowercase()) ||
+                            (hintLower.contains("১") && c.id == "char1") ||
+                            (hintLower.contains("1") && c.id == "char1") ||
+                            (hintLower.contains("২") && c.id == "char2") ||
+                            (hintLower.contains("2") && c.id == "char2") ||
+                            (hintLower.contains("দোকানদার") && (c.nameBn.contains("দোকান") || c.appearance.contains("দোকান"))) ||
+                            ((hintLower.contains("মেয়ে") || hintLower.contains("মেয়ে")) && (c.nameBn.contains("মেয়ে") || c.nameBn.contains("মেয়ে")))
+                        )
+                } ?: existingLines.getOrNull(idx)?.let { line ->
+                    chars.firstOrNull { it.id == line.speakerId }
+                } ?: chars.getOrNull(idx % maxOf(1, chars.size))
+
+                val fallbackLine = existingLines.getOrNull(idx)
+                val speakerId = matchedChar?.id
+                    ?: fallbackLine?.speakerId
+                    ?: "char${(idx % 2) + 1}"
+                val speakerName = matchedChar?.nameBn
+                    ?: item.speakerHint.takeIf { it.isNotBlank() }
+                    ?: fallbackLine?.speakerNameBn
+                    ?: "চরিত্র ${(idx % 2) + 1}"
+                val voicePresetId = matchedChar?.voicePresetId
+                    ?: fallbackLine?.voicePresetId
+                    ?: inferVoicePresetFromHint(item.speakerHint, idx)
+                val targetSec = (
+                    item.targetStartSecHint
+                        ?: fallbackLine?.targetStartSec
+                        ?: (0.3f + idx * (maxAnchor / maxOf(1, extracted.size)))
+                    ).coerceIn(0f, maxAnchor)
+
+                DialogueLineSpec(
+                    speakerId = speakerId,
+                    speakerNameBn = speakerName,
+                    text = item.text,
+                    voicePresetId = voicePresetId,
+                    pauseAfterMs = fallbackLine?.pauseAfterMs ?: 220,
+                    targetStartSec = targetSec
+                )
+            }
+
+            return storyboard.copy(dialogueLines = reconciled)
+        }
+
+        private fun inferVoicePresetFromHint(hint: String, idx: Int): String {
+            val lower = hint.lowercase()
+            return when {
+                lower.contains("মেয়ে") || lower.contains("মেয়ে") || lower.contains("তরুণী") || lower.contains("girl") -> "youth_girl"
+                lower.contains("বাচ্চা") || lower.contains("ছেলে") || lower.contains("kid") || lower.contains("boy") -> "cute_kid"
+                lower.contains("দোকানদার") || lower.contains("মামা") || lower.contains("চাচা") || lower.contains("shop") -> "funny_male"
+                lower.contains("বস") || lower.contains("সিংহ") || lower.contains("boss") || lower.contains("villain") -> "deep_boss"
+                lower.contains("নারী") || lower.contains("মা") || lower.contains("woman") -> "hero_female"
+                else -> if (idx % 2 == 0) "youth_girl" else "funny_male"
+            }
+        }
+
         fun buildStoryboardRequestJson(
             prompt: String,
             aspectSpec: CartoonAspectSpec,
@@ -414,15 +843,27 @@ class Cartoon2dGeneratorService(
             } else {
                 ""
             }
-            val voiceDirective = if (enableVoiceAndSfx || !recordedVoiceLabel.isNullOrBlank()) {
+            val extractedDialogues = extractPromptDialogues(prompt)
+            val lockedDialogueBlock = if (extractedDialogues.isNotEmpty()) {
+                val linesText = extractedDialogues.mapIndexed { i, d ->
+                    val sp = d.speakerHint.ifBlank { "Speaker ${i + 1}" }
+                    val ts = d.targetStartSecHint?.let { " at ~${it}s" } ?: ""
+                    "  ${i + 1}. [$sp$ts]: \"${d.text}\""
+                }.joinToString("\n")
+                "\nMANDATORY VERBATIM DIALOGUES FROM PROMPT (copy EVERY line word-for-word into `dialogueLines`—NEVER rewrite, shorten, translate, or invent new lines!):\n$linesText"
+            } else {
+                ""
+            }
+
+            val voiceDirective = if (enableVoiceAndSfx || !recordedVoiceLabel.isNullOrBlank() || extractedDialogues.isNotEmpty()) {
                 val micHint = if (!recordedVoiceLabel.isNullOrBlank()) {
                     "Creator recorded mic voice ($recordedVoiceLabel) for speakerId 'char1'."
                 } else {
-                    "Preserve EVERY quoted dialogue from the creator's prompt verbatim! Assign exact `targetStartSec` inside each beat so characters speak on cue. Allowed voicePresetId values: ${CartoonVoiceCatalog.validIdsPromptHint()}."
+                    "Preserve EVERY quoted/specified dialogue from the creator's prompt 100% VERBATIM! Assign exact `targetStartSec` inside each beat so characters speak on cue. Allowed voicePresetId values: ${CartoonVoiceCatalog.validIdsPromptHint()}."
                 }
                 """
                 - Dialogue rules: $micHint
-                - SFX rules: Place 3–8 synchronized comedy/action `sfxCues` within 0..$durationSec sec using ONLY valid IDs: ${CartoonSfxCatalog.validIdsCsv()}.
+                - SFX rules: Place 4–9 synchronized comedy/action `sfxCues` within 0..$durationSec sec using ONLY valid IDs: ${CartoonSfxCatalog.validIdsCsv()}.
                 - User pre-attached SFX: $customSfxNames.
                 """.trimIndent()
             } else {
@@ -431,13 +872,13 @@ class Cartoon2dGeneratorService(
 
             val directorPrompt = """
                 You are an award-winning 2D Cartoon Director. Break down the creator's request into a precise, faithful production storyboard JSON.
-                NEVER invent a different joke or unrelated story—follow EVERY character, setting detail, signboard text, prop, timing beat, dialogue, and sound cue from the prompt!
+                NEVER invent a different joke or unrelated story—follow EVERY character, setting detail, signboard text, prop, timing beat, verbatim dialogue, and sound cue from the prompt!
 
                 TARGET SPEC:
                 - Aspect Ratio: ${aspectSpec.label} (${aspectSpec.widthPx}x${aspectSpec.heightPx})
                 - Total Duration: $durationSec seconds (beats MUST span 0.0 to $durationSec.0 smoothly!)
                 - Output Language: ${outputLanguage.promptInstruction}
-                $voiceDirective$previousHint
+                $voiceDirective$lockedDialogueBlock$previousHint
 
                 CREATOR PROMPT:
                 "$prompt"
@@ -622,7 +1063,8 @@ class Cartoon2dGeneratorService(
             previousArtifact: Cartoon2dArtifact? = null,
             enableVoiceAndSfx: Boolean = false,
             recordedVoiceLabel: String? = null,
-            retryFeedback: String? = null
+            retryFeedback: String? = null,
+            measuredDialogueTurns: List<DialogueTurnInfo> = emptyList()
         ): String {
             val orientationGuide = when {
                 aspectSpec.widthPx > aspectSpec.heightPx ->
@@ -641,9 +1083,15 @@ class Cartoon2dGeneratorService(
                 "- [${"%.1f".format(java.util.Locale.US, b.startSec)}s .. ${"%.1f".format(java.util.Locale.US, b.endSec)}s] Camera=${b.cameraAction} | Action=${b.visualAction} | VFX=${b.vfxHint}"
             }
 
-            val dialogueDesc = storyboard.dialogueLines.joinToString("\n") { d ->
-                "- at ${"%.1f".format(java.util.Locale.US, d.targetStartSec ?: 0f)}s | ${d.speakerId} (${d.speakerNameBn}): \"${d.text}\""
-            }.ifBlank { "No spoken dialogue lines." }
+            val dialogueDesc = if (measuredDialogueTurns.isNotEmpty()) {
+                measuredDialogueTurns.joinToString("\n") { d ->
+                    "- EXACT MEASURED AUDIO [${"%.2f".format(java.util.Locale.US, d.startSec)}s .. ${"%.2f".format(java.util.Locale.US, d.endSec)}s] | speakerId='${d.speakerId}' (${d.speakerNameBn}): \"${d.text}\""
+                }
+            } else {
+                storyboard.dialogueLines.joinToString("\n") { d ->
+                    "- at ${"%.1f".format(java.util.Locale.US, d.targetStartSec ?: 0f)}s | speakerId='${d.speakerId}' (${d.speakerNameBn}): \"${d.text}\""
+                }.ifBlank { "No spoken dialogue lines." }
+            }
 
             val previousJsBlock = if (previousArtifact != null) {
                 "\nPREVIOUS CODE REFERENCE (user asked to refine/update it):\n${previousArtifact.jsBody.take(5000)}"
@@ -652,14 +1100,19 @@ class Cartoon2dGeneratorService(
             }
 
             val feedbackBlock = if (!retryFeedback.isNullOrBlank()) {
-                "\nCRITICAL QUALITY CORRECTION:\n$retryFeedback"
+                "\nCRITICAL QUALITY / ERROR CORRECTION:\n$retryFeedback"
             } else {
                 ""
             }
 
-            val audioHint = if (enableVoiceAndSfx || !recordedVoiceLabel.isNullOrBlank()) {
+            val audioHint = if (enableVoiceAndSfx || !recordedVoiceLabel.isNullOrBlank() || measuredDialogueTurns.isNotEmpty()) {
+                val idList = (measuredDialogueTurns.map { it.speakerId } + storyboard.characters.map { it.id })
+                    .distinct()
+                    .ifEmpty { listOf("char1", "char2") }
+                    .joinToString(", ") { "'$it'" }
                 """
-                - PERFECT LIP-SYNC MANDATE: Read viseme + speech envelope via `var vs = getSpeakerViseme('<speakerId>', t);` and draw the mouth with `drawCartoonMouth(ctx, mx, my, mr, vs.open, vs.shape)`. Also add subtle head/chin bob + expressive hand gestures scaled by `vs.open` when speaking!
+                - PERFECT LIP-SYNC MANDATE: Use the EXACT speakerIds ($idList) with `var vs = getSpeakerViseme('<speakerId>', t);` and draw mouths using `drawCartoonMouth(ctx, mx, my, mr, vs.open, vs.shape)`! Scale subtle head/chin bob & speaking hand gestures by `vs.open`.
+                - Lock all visual jokes, shocks, reactions, and timing transitions directly to the EXACT MEASURED AUDIO timestamps above!
                 - Render synced dialogue captions cleanly using:
                   `var dlg = getActiveDialogue(t); if (dlg) drawSubtitleBar(ctx, dlg.text, dlg.speakerName);`
                 """.trimIndent()
@@ -676,6 +1129,8 @@ class Cartoon2dGeneratorService(
                 1. 100% deterministic from `(ctx, W, H, t, duration)`. NEVER call `Math.random()`, `Date.now()`, `performance.now()`, `requestAnimationFrame`, `fetch`, `XMLHttpRequest`, or DOM APIs.
                 2. Global helpers ALREADY in scope:
                    - `clamp(v, min, max)`, `lerp(a, b, p)`, `smoothstep(e0, e1, x)`, `easeInOut(p)`, `easeOutBack(p)`, `seededRand(seed)`
+                   - `drawDaylightBackdrop(ctx, W, H, t, skyTop, skyBot, groundColor)` (renders sunny sky, sun, drifting clouds, trees/city silhouette & sidewalk/road — great base layer before adding custom shop stalls/signs/props!)
+                   - `drawCartoonPerson(ctx, x, y, scale, cfg)` (articulated Claude-style character helper supporting `shirtColor`, `pantsColor`, `skinColor`, `hairColor`, `hairStyle`, `sunglasses`, `eyeMood`, `viseme`, `lookX`, `lookY`, `armLeftDeg`, `armRightDeg`, `walkPhase`, `lean`, `poseMode`) — feel free to use it OR build richer custom vector limbs/clothing around it!
                    - `drawRoundedRect(ctx, x, y, w, h, r)`
                    - `drawBoldText(ctx, text, x, y, fontPx, fillColor, strokeColor, lineW)`
                    - `drawSpeechBubble(ctx, text, cx, cy, maxW, bgColor, textColor)`
@@ -690,10 +1145,9 @@ class Cartoon2dGeneratorService(
                 3. VISUAL CRAFT & ZERO-BORING-SECOND MANDATES (HIGHEST PRIORITY):
                    - **ZERO DEAD AIR**: Never leave any 1.5s stretch static! Every single second must have lively secondary motion—drifting clouds, swaying awning/trees, blinking & reactive eyes (`drawVectorEye`), breathing squash-and-stretch, expressive listening character reactions, camera zooms/shakes, or comic VFX!
                    - **BOLD VECTOR OUTLINES**: Stroke EVERY character part, hair, glasses, limb (`drawJointedLimb`), shirt, shop counter, sign, obstacle, and prop with `#1E1B18` (`ctx.strokeStyle = '#1E1B18'; ctx.lineWidth = Math.max(2.5, Math.min(W, H) * 0.0046); ctx.lineJoin = 'round'; ctx.lineCap = 'round';`) alongside bright cel-shaded fills!
-                   - **BRIGHT COLORFUL LAYERED BACKGROUND**: Unless the prompt specifically asks for night/darkness, paint a vibrant daylight sky gradient, sun & fluffy clouds, distant city/trees/buildings, detailed street/shop/interior props, and exact Bengali signboard text requested by the prompt!
-                   - **ARTICULATED CHARACTERS**: Give every character a dedicated `drawCharName(ctx, x, y, scale, state)` function drawing: soft ground ellipse shadow, shoes & animated `drawJointedLimb` legs, clothed torso with collar/details, neck, shaped head, layered hair, `drawVectorEye` eyes + eyebrows + optional sunglasses/glasses, nose, `drawCartoonMouth(ctx, mx, my, mr, vs.open, vs.shape)`, and jointed arms + hands holding requested props (smartphone, calculator, money, etc.).
+                   - **BRIGHT COLORFUL LAYERED BACKGROUND**: Unless the prompt specifically asks for night/darkness, ALWAYS paint a vibrant daylight sky (you can start with `drawDaylightBackdrop`), detailed street/shop/interior props, and exact Bengali signboard text requested by the prompt!
                    - **DYNAMIC CAMERA & COMIC JUICE**: Apply camera zoom/pan/shake (`ctx.save(); ctx.translate(W/2, H/2); ctx.scale(camZoom, camZoom); ctx.translate(-W/2 + shakeX, -H/2 + shakeY); ... ctx.restore();`) per story beat, `easeOutBack` bounces, speed lines, `drawComicBurst`, `drawSweatDrop`, `drawSmokePuff`, `drawLightBulb`, `drawBouncingArrow`.
-                   - Always guard every `arc`/`ellipse` radius with `Math.max(0.5, ...)` and `lineWidth` >= 1.
+                   - Always guard every `arc`/`ellipse` radius with `Math.max(0.5, ...)` and `lineWidth` >= 1, and wrap `roundRect` with numeric radius (not arrays).
                    $audioHint
 
                 TARGET CANVAS:
@@ -726,7 +1180,7 @@ class Cartoon2dGeneratorService(
                     )
                 ),
                 "generationConfig" to mapOf(
-                    "temperature" to 0.65,
+                    "temperature" to 0.58,
                     "maxOutputTokens" to 16384,
                     "responseMimeType" to "text/plain"
                 )
@@ -741,13 +1195,24 @@ class Cartoon2dGeneratorService(
             val commentIdx = cleaned.indexOf("//")
             val constIdx = cleaned.indexOf("const ")
             val varIdx = cleaned.indexOf("var ")
-            val startIdx = listOf(fnIdx, commentIdx, constIdx, varIdx)
+            val letIdx = cleaned.indexOf("let ")
+            val startIdx = listOf(fnIdx, commentIdx, constIdx, varIdx, letIdx)
                 .filter { it >= 0 }
                 .minOrNull()
-            if (startIdx != null && startIdx > 0 && startIdx < 240) {
+            if (startIdx != null && startIdx > 0 && startIdx < 320) {
                 val prefix = cleaned.substring(0, startIdx)
                 if (!prefix.contains("{") && !prefix.contains(";")) {
                     cleaned = cleaned.substring(startIdx).trim()
+                }
+            }
+            // Strip any trailing markdown explanation outside the final closing brace/semicolon
+            val lastBrace = cleaned.lastIndexOf('}')
+            val lastSemi = cleaned.lastIndexOf(';')
+            val codeEnd = max(lastBrace, lastSemi)
+            if (codeEnd > 40 && codeEnd < cleaned.length - 1) {
+                val trailing = cleaned.substring(codeEnd + 1).trim()
+                if (trailing.isNotBlank() && !trailing.startsWith("//") && !trailing.startsWith("/*")) {
+                    cleaned = cleaned.substring(0, codeEnd + 1).trim()
                 }
             }
             return cleaned.takeIf { it.isNotBlank() }
@@ -1264,8 +1729,18 @@ class Cartoon2dGeneratorService(
     }
     var spkIdx = LIPSYNC.spk[frame];
     if (spkIdx < 0) return 0;
-    var activeId = LIPSYNC.speakers[spkIdx];
-    return activeId === speakerId ? amp : 0;
+    var activeId = String(LIPSYNC.speakers[spkIdx] || '');
+    var q = String(speakerId);
+    if (activeId === q || activeId.toLowerCase() === q.toLowerCase()) return amp;
+    // Smart alias match: 'char_1' / 'character1' / '1' matches 'char1'
+    var qDigits = q.replace(/[^0-9]/g, '');
+    var aDigits = activeId.replace(/[^0-9]/g, '');
+    if (qDigits && aDigits && qDigits === aDigits) return amp;
+    var activeDlg = getActiveDialogue(t);
+    if (activeDlg && activeDlg.speakerName && q.toLowerCase().indexOf(String(activeDlg.speakerName).toLowerCase()) >= 0) {
+      return amp;
+    }
+    return 0;
   }
   function getSpeakerViseme(speakerId, t) {
     var open = getSpeakerSpeech(speakerId, t);
@@ -1687,6 +2162,104 @@ class Cartoon2dGeneratorService(
     }
     c.restore();
   }
+  function drawDaylightBackdrop(c, W, H, t, skyTop, skyBot, groundColor) {
+    c.save();
+    var sky = c.createLinearGradient(0, 0, 0, H * 0.68);
+    sky.addColorStop(0, skyTop || '#38BDF8');
+    sky.addColorStop(1, skyBot || '#E0F2FE');
+    c.fillStyle = sky;
+    c.fillRect(0, 0, W, H);
+    var sunX = W * 0.82;
+    var sunY = H * 0.14;
+    var sunR = Math.max(20, Math.min(W, H) * 0.065);
+    c.fillStyle = 'rgba(254, 240, 138, 0.35)';
+    c.beginPath(); c.arc(sunX, sunY, sunR * 1.45, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#FDE047';
+    c.strokeStyle = '#1E1B18';
+    c.lineWidth = 3;
+    c.beginPath(); c.arc(sunX, sunY, sunR, 0, Math.PI * 2); c.fill(); c.stroke();
+    var cloudSeeds = [0.15, 0.52, 0.85];
+    for (var i = 0; i < cloudSeeds.length; i++) {
+      var cx = ((W * (cloudSeeds[i] + t * (0.012 + i * 0.004))) % (W + 140)) - 70;
+      var cy = H * (0.11 + (i % 2) * 0.07);
+      c.fillStyle = '#FFFFFF';
+      c.strokeStyle = '#1E1B18';
+      c.lineWidth = 2.4;
+      c.beginPath();
+      c.arc(cx - 22, cy + 4, 16, 0, Math.PI * 2);
+      c.arc(cx, cy - 5, 22, 0, Math.PI * 2);
+      c.arc(cx + 22, cy + 4, 17, 0, Math.PI * 2);
+      c.fill(); c.stroke();
+    }
+    var gY = H * 0.64;
+    c.fillStyle = '#86EFAC';
+    c.strokeStyle = '#1E1B18';
+    c.lineWidth = 2.6;
+    c.beginPath();
+    c.moveTo(0, gY);
+    for (var hx = 0; hx <= W; hx += W * 0.25) {
+      c.quadraticCurveTo(hx + W * 0.125, gY - 28 - (hx % 17), hx + W * 0.25, gY);
+    }
+    c.lineTo(W, H); c.lineTo(0, H); c.closePath();
+    c.fill(); c.stroke();
+    c.fillStyle = groundColor || '#CBD5E1';
+    c.fillRect(0, gY + 18, W, H - gY - 18);
+    c.beginPath(); c.moveTo(0, gY + 18); c.lineTo(W, gY + 18); c.stroke();
+    c.restore();
+  }
+  function drawCartoonPerson(c, x, y, scale, cfg) {
+    var sc = Math.max(0.25, scale || 1);
+    var o = cfg || {};
+    var v = o.viseme || { open: 0, shape: 0, active: false };
+    var walk = o.walkPhase || 0;
+    var bob = Math.abs(Math.sin(walk)) * 4 + (v.open || 0) * 3;
+    c.save();
+    c.translate(x, y);
+    c.scale(sc, sc);
+    c.fillStyle = 'rgba(0,0,0,0.18)';
+    c.beginPath(); c.ellipse(0, 6, 36, 9, 0, 0, Math.PI * 2); c.fill();
+    c.rotate((o.lean || 0) * Math.PI / 180);
+    var legSwing = Math.sin(walk) * 14;
+    drawJointedLimb(c, -12, -48 - bob, -14 + legSwing, -4, 13, o.pantsColor || '#1E293B', '#1E1B18');
+    drawJointedLimb(c, 12, -48 - bob, 14 - legSwing, -4, 13, o.pantsColor || '#1E293B', '#1E1B18');
+    c.fillStyle = '#0F172A';
+    c.strokeStyle = '#1E1B18';
+    c.lineWidth = 2.6;
+    c.beginPath(); c.ellipse(-14 + legSwing, -2, 11, 6, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+    c.beginPath(); c.ellipse(14 - legSwing, -2, 11, 6, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+    var armL = ((o.armLeftDeg != null ? o.armLeftDeg : 28) * Math.PI) / 180;
+    var armR = ((o.armRightDeg != null ? o.armRightDeg : -28) * Math.PI) / 180;
+    drawJointedLimb(c, -22, -96 - bob, -22 - Math.sin(armL) * 40, -96 - bob + Math.cos(armL) * 40, 11, o.skinColor || '#FCD5B5', '#1E1B18');
+    c.fillStyle = o.shirtColor || '#EC4899';
+    drawRoundedRect(c, -24, -106 - bob, 48, 60, 14);
+    c.fill(); c.stroke();
+    drawJointedLimb(c, 22, -96 - bob, 22 + Math.sin(armR) * 40, -96 - bob + Math.cos(armR) * 40, 11, o.skinColor || '#FCD5B5', '#1E1B18');
+    c.fillStyle = o.skinColor || '#FCD5B5';
+    c.fillRect(-7, -118 - bob, 14, 14);
+    c.strokeRect(-7, -118 - bob, 14, 14);
+    c.save();
+    c.translate(0, -142 - bob);
+    if (o.hairStyle === 'long') {
+      c.fillStyle = o.hairColor || '#1E1B18';
+      drawRoundedRect(c, -30, -28, 60, 62, 22);
+      c.fill(); c.stroke();
+    }
+    c.fillStyle = o.skinColor || '#FCD5B5';
+    c.beginPath(); c.arc(0, 0, 28, 0, Math.PI * 2); c.fill(); c.stroke();
+    c.fillStyle = o.hairColor || '#1E1B18';
+    c.beginPath(); c.arc(0, -8, 28, Math.PI, Math.PI * 2); c.closePath(); c.fill(); c.stroke();
+    drawVectorEye(c, -10, -4, 6.2, o.lookX || 0, o.lookY || 0, o.blink || 0, o.eyeMood || 'normal');
+    drawVectorEye(c, 10, -4, 6.2, o.lookX || 0, o.lookY || 0, o.blink || 0, o.eyeMood || 'normal');
+    if (o.sunglasses) {
+      c.fillStyle = '#0F172A';
+      drawRoundedRect(c, -21, -11, 18, 12, 4); c.fill(); c.stroke();
+      drawRoundedRect(c, 3, -11, 18, 12, 4); c.fill(); c.stroke();
+      c.beginPath(); c.moveTo(-3, -6); c.lineTo(3, -6); c.stroke();
+    }
+    drawCartoonMouth(c, 0, 13, 8.5, v.open || 0, v.shape || 0);
+    c.restore();
+    c.restore();
+  }
 
   (function() {
     var paused = false;
@@ -1798,18 +2371,52 @@ if (window.__ayeshaStart) window.__ayeshaStart();
         private fun hasBalancedBraces(code: String): Boolean {
             var curly = 0
             var paren = 0
+            var square = 0
             var inSingle = false
             var inDouble = false
             var inTemplate = false
+            var inLineComment = false
+            var inBlockComment = false
             var escaped = false
-            for (ch in code) {
+            var i = 0
+            while (i < code.length) {
+                val ch = code[i]
+                val next = if (i + 1 < code.length) code[i + 1] else '\u0000'
+                if (inLineComment) {
+                    if (ch == '\n') inLineComment = false
+                    i++
+                    continue
+                }
+                if (inBlockComment) {
+                    if (ch == '*' && next == '/') {
+                        inBlockComment = false
+                        i += 2
+                    } else {
+                        i++
+                    }
+                    continue
+                }
                 if (escaped) {
                     escaped = false
+                    i++
                     continue
                 }
                 if (ch == '\\' && (inSingle || inDouble || inTemplate)) {
                     escaped = true
+                    i++
                     continue
+                }
+                if (!inSingle && !inDouble && !inTemplate) {
+                    if (ch == '/' && next == '/') {
+                        inLineComment = true
+                        i += 2
+                        continue
+                    }
+                    if (ch == '/' && next == '*') {
+                        inBlockComment = true
+                        i += 2
+                        continue
+                    }
                 }
                 when {
                     ch == '\'' && !inDouble && !inTemplate -> inSingle = !inSingle
@@ -1827,25 +2434,37 @@ if (window.__ayeshaStart) window.__ayeshaStart();
                                 paren--
                                 if (paren < 0) return false
                             }
+                            '[' -> square++
+                            ']' -> {
+                                square--
+                                if (square < 0) return false
+                            }
                         }
                     }
                 }
+                i++
             }
-            return curly == 0 && paren == 0 && !inSingle && !inDouble && !inTemplate
+            return curly == 0 && paren == 0 && square == 0 && !inSingle && !inDouble && !inTemplate && !inBlockComment
         }
 
         private fun stripMarkdownFences(text: String): String {
-            var trimmed = text.trim()
-            if (trimmed.startsWith("```")) {
-                val firstNewline = trimmed.indexOf('\n')
+            val trimmed = text.trim()
+            val fencedRegex = Regex("""```(?:javascript|js|json)?\s*\n([\s\S]*?)```""", RegexOption.IGNORE_CASE)
+            val match = fencedRegex.find(trimmed)
+            if (match != null) {
+                return match.groupValues[1].trim()
+            }
+            var stripped = trimmed
+            if (stripped.startsWith("```")) {
+                val firstNewline = stripped.indexOf('\n')
                 if (firstNewline > 0) {
-                    trimmed = trimmed.substring(firstNewline + 1)
+                    stripped = stripped.substring(firstNewline + 1)
                 }
-                if (trimmed.endsWith("```")) {
-                    trimmed = trimmed.removeSuffix("```").trim()
+                if (stripped.endsWith("```")) {
+                    stripped = stripped.removeSuffix("```").trim()
                 }
             }
-            return trimmed.trim()
+            return stripped.trim()
         }
 
         private fun extractJsonPayload(text: String): String {

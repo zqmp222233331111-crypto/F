@@ -128,12 +128,19 @@ class LiveSessionManager(
                 emptyList()
             }
 
+            val initialOutfit = if (callType == CallType.VIDEO) {
+                AyeshaOutfit.YELLOW
+            } else {
+                AyeshaOutfit.WHITE_FLORAL
+            }
+
             val instruction = SystemInstructionBuilder.build(
                 settings = settings,
                 mode = mode,
                 customCharacter = customChar,
                 memories = memories,
-                effectiveVoice = effectiveVoice
+                effectiveVoice = effectiveVoice,
+                initialOutfit = initialOutfit
             )
 
             val displayName = customChar?.name?.takeIf { mode == AyeshaMode.CUSTOM && it.isNotBlank() }
@@ -142,12 +149,6 @@ class LiveSessionManager(
             phoneControlCoordinator.beginCallSession()
             videoEncoder.resetThrottle()
             synchronized(callTranscriptLines) { callTranscriptLines.clear() }
-
-            val initialOutfit = if (callType == CallType.VIDEO) {
-                AyeshaOutfit.YELLOW
-            } else {
-                AyeshaOutfit.WHITE_FLORAL
-            }
 
             _callState.value = LiveCallUiState(
                 isInCall = true,
@@ -388,7 +389,9 @@ class LiveSessionManager(
                     "success" to true,
                     "outfit_id" to nextOutfit.id,
                     "outfit_label_bn" to nextOutfit.labelBn,
-                    "message" to "পোশাক পরিবর্তন করে ${nextOutfit.labelBn} পরা হয়েছে। এখন স্ক্রিনে এটাই দেখা যাচ্ছে।"
+                    "style_details" to nextOutfit.styleDetailsBn,
+                    "charm_cue" to nextOutfit.charmCueBn,
+                    "message" to "পোশাক পরিবর্তন করে ${nextOutfit.labelBn} (${nextOutfit.styleDetailsBn}) পরা হয়েছে! এখনই এই পোশাকটির সৌন্দর্য ও স্টাইল দেখিয়ে আরও বেশি আদর, আবেগ ও রোমান্টিক আকর্ষণ দিয়ে কথা বলো।"
                 )
             }
             "set_ayesha_emotion" -> {

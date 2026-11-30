@@ -147,11 +147,11 @@ class AyeshaCoreTests {
 
     @Test
     fun `character outfit, emotion mapping, and girlfriend-wife immersion rules work cleanly`() {
-        assertEquals(11, AyeshaOutfit.entries.size)
+        assertEquals(23, AyeshaOutfit.entries.size)
         assertEquals(AyeshaOutfit.RED_ROSE, AyeshaOutfit.fromIdOrCycle("লাল ড্রেস পরো", AyeshaOutfit.YELLOW))
         assertEquals(AyeshaOutfit.RED_BINDI_SAREE, AyeshaOutfit.fromIdOrCycle("লাল শাড়ি পরো", AyeshaOutfit.YELLOW))
         assertEquals(AyeshaOutfit.BLACK_HEART, AyeshaOutfit.fromIdOrCycle("black heart", AyeshaOutfit.YELLOW))
-        assertEquals(AyeshaOutfit.WHITE_FLORAL, AyeshaOutfit.fromIdOrCycle("next", AyeshaOutfit.BLACK_WHITE_FLORAL))
+        assertEquals(AyeshaOutfit.WHITE_FLORAL, AyeshaOutfit.fromIdOrCycle("next", AyeshaOutfit.MINT_FLORAL_SAREE))
         assertEquals(AyeshaOutfit.MAROON_TOP, AyeshaOutfit.fromIdOrCycle("মেরুন টপ পরো", AyeshaOutfit.YELLOW))
         assertEquals(AyeshaOutfit.PINK_SAREE, AyeshaOutfit.fromIdOrCycle("গোলাপি শাড়ি পরো", AyeshaOutfit.YELLOW))
         assertEquals(AyeshaOutfit.BLUE_SAREE, AyeshaOutfit.fromIdOrCycle("নীল শাড়ি পরো", AyeshaOutfit.YELLOW))
@@ -159,15 +159,28 @@ class AyeshaCoreTests {
         assertEquals(AyeshaOutfit.BLACK_RED_DUPATTA, AyeshaOutfit.fromIdOrCycle("কালো-লাল ওড়না", AyeshaOutfit.YELLOW))
         assertEquals(AyeshaOutfit.RED_BINDI_SAREE, AyeshaOutfit.fromIdOrCycle("লাল টিপ শাড়ি", AyeshaOutfit.YELLOW))
         assertEquals(AyeshaOutfit.BLACK_WHITE_FLORAL, AyeshaOutfit.fromIdOrCycle("কালো-সাদা ফুল ড্রেস", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.MAGENTA_HALTER_SAREE, AyeshaOutfit.fromIdOrCycle("ম্যাজেন্টা হল্টার শাড়ি", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.PURPLE_CHEEK_SAREE, AyeshaOutfit.fromIdOrCycle("বেগুনি শাড়ি গালে হাত", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.OLIVE_GOLD_SAREE, AyeshaOutfit.fromIdOrCycle("জলপাই শাড়ি পরো", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.BLACK_NET_SAREE, AyeshaOutfit.fromIdOrCycle("কালো নেট শাড়ি", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.HOT_PINK_JACKET, AyeshaOutfit.fromIdOrCycle("হট পিংক জ্যাকেট", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.EMERALD_HALTER_SAREE, AyeshaOutfit.fromIdOrCycle("পান্না সবুজ শাড়ি", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.ROYAL_PURPLE_SAREE, AyeshaOutfit.fromIdOrCycle("রয়্যাল বেগুনি শাড়ি", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.MAROON_BOW_DRESS, AyeshaOutfit.fromIdOrCycle("মেরুন বো ড্রেস", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.LAVENDER_NET_SAREE, AyeshaOutfit.fromIdOrCycle("ল্যাভেন্ডার শাড়ি", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.WHITE_LAVENDER_BOW, AyeshaOutfit.fromIdOrCycle("সাদা ল্যাভেন্ডার বো ড্রেস", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.ROYAL_BLUE_SAREE, AyeshaOutfit.fromIdOrCycle("রয়্যাল ব্লু বাজুবন্ধ শাড়ি", AyeshaOutfit.YELLOW))
+        assertEquals(AyeshaOutfit.MINT_FLORAL_SAREE, AyeshaOutfit.fromIdOrCycle("মিন্ট সবুজ শাড়ি", AyeshaOutfit.YELLOW))
 
         assertEquals(AyeshaEmotion.POUTING, AyeshaEmotion.fromId("অভিমান"))
         assertEquals(AyeshaEmotion.TEARY, AyeshaEmotion.fromId("teary"))
         assertEquals(AyeshaEmotion.HAPPY, AyeshaEmotion.fromId("happy"))
         assertEquals(AyeshaEmotion.SHY_AFFECTION, AyeshaEmotion.fromId("লাজুক"))
 
-        // Verify portrait landmarks follow strict top-to-bottom facial & upper-body anatomy for all 11 outfits
+        // Verify portrait landmarks follow strict top-to-bottom facial & upper-body anatomy for all 23 outfits
         AyeshaOutfit.entries.forEach { outfit ->
             assertTrue("${outfit.id} drawable valid", outfit.drawableRes != 0)
+            assertTrue("${outfit.id} details non-blank", outfit.styleDetailsBn.isNotBlank() && outfit.charmCueBn.isNotBlank())
             assertTrue("${outfit.id} eyes order", outfit.leftEyeX < outfit.mouthCenterX && outfit.mouthCenterX < outfit.rightEyeX)
             assertTrue("${outfit.id} vertical anatomy", outfit.eyeCenterY < outfit.mouthCenterY && outfit.mouthCenterY < outfit.chinY && outfit.chinY < outfit.neckY && outfit.neckY < outfit.shoulderY)
             assertTrue("${outfit.id} mouth width", outfit.mouthHalfW in 0.03f..0.10f)
@@ -178,10 +191,13 @@ class AyeshaCoreTests {
             mode = AyeshaMode.GIRLFRIEND,
             customCharacter = null,
             memories = emptyList(),
-            effectiveVoice = VoiceCatalog.findByName("Sulafat")
+            effectiveVoice = VoiceCatalog.findByName("Sulafat"),
+            initialOutfit = AyeshaOutfit.MAGENTA_HALTER_SAREE
         )
         assertTrue(gfInstruction.contains("NEVER claim to be an AI"))
-        assertTrue(gfInstruction.contains("11 OUTFITS"))
+        assertTrue(gfInstruction.contains("23 OUTFITS"))
+        assertTrue(gfInstruction.contains("CURRENTLY WEARING RIGHT NOW: `magenta_halter_saree`"))
+        assertTrue(gfInstruction.contains("OUTFIT-BASED ATTRACTION & ROMANTIC CHARM"))
         assertTrue(gfInstruction.contains("ZERO EVASION"))
         assertTrue(gfInstruction.contains("GENUINE HEARTFELT CRYING"))
         assertTrue(gfInstruction.contains("change_ayesha_outfit"))
@@ -192,11 +208,13 @@ class AyeshaCoreTests {
             mode = AyeshaMode.WIFE,
             customCharacter = null,
             memories = emptyList(),
-            effectiveVoice = VoiceCatalog.findByName("Sulafat")
+            effectiveVoice = VoiceCatalog.findByName("Sulafat"),
+            initialOutfit = AyeshaOutfit.ROYAL_BLUE_SAREE
         )
         assertTrue(wifeInstruction.contains("NEVER claim to be an AI"))
         assertTrue(wifeInstruction.contains("SAME-ROOM CO-PRESENCE"))
         assertTrue(wifeInstruction.contains("PROACTIVE MAGNETIC AFFECTION"))
+        assertTrue(wifeInstruction.contains("royal_blue_saree"))
         assertTrue(wifeInstruction.contains("তোমাকে ছেড়ে দেবো"))
     }
 
@@ -1076,5 +1094,87 @@ class AyeshaCoreTests {
 
         val assistantGreeting = SystemInstructionBuilder.buildInitialGreeting(AyeshaMode.ASSISTANT, null)
         assertTrue(assistantGreeting.contains("কলটি মাত্র রিসিভ হয়েছে"))
+    }
+
+    @Test
+    fun `cartoon pipeline preserves verbatim prompt dialogues, enforces SCRIPT dubbing, and validates JS safely`() {
+        val bKashPrompt = """
+            একটি ১৫ সেকেন্ডের ফানি ২ডি কার্টুন বানাও। সাইনবোর্ড: "বিকাশ ও ফ্লেক্সিলোড"।
+            ০-৪ সেকেন্ডে স্মার্ট মেয়ে এসে বলে: "ভাইয়া, আমার ১০০০ টাকা ক্যাশআউট করতে কত খরচ হবে?"
+            দোকানদার হাসতে হাসতে বলে: "একদম কম, মাত্র হাজারে এক লাখ!"
+        """.trimIndent()
+
+        val extracted = Cartoon2dGeneratorService.extractPromptDialogues(bKashPrompt)
+        assertEquals(2, extracted.size)
+        assertEquals("ভাইয়া, আমার ১০০০ টাকা ক্যাশআউট করতে কত খরচ হবে?", extracted[0].text)
+        assertEquals("একদম কম, মাত্র হাজারে এক লাখ!", extracted[1].text)
+        assertFalse(extracted.any { it.text.contains("বিকাশ ও ফ্লেক্সিলোড") })
+
+        // Even if the LLM storyboard invents totally different lines, reconciliation restores verbatim prompt dialogues!
+        val hallucinatedStoryboard = Cartoon2dGeneratorService.StoryboardPlan(
+            titleBn = "বিকাশ কমেডি",
+            sceneSummaryBn = "মজার দৃশ্য",
+            environmentSummary = "বাজার",
+            characters = listOf(
+                Cartoon2dGeneratorService.CharacterDesignSpec("char1", "স্মার্ট মেয়ে", "চশমা", "#ec4899", "ফোন", "youth_girl"),
+                Cartoon2dGeneratorService.CharacterDesignSpec("char2", "দোকানদার", "লুঙ্গি ও শার্ট", "#3b82f6", "ক্যালকুলেটর", "funny_male")
+            ),
+            sceneBeats = emptyList(),
+            dialogueLines = listOf(
+                com.example.video.DialogueLineSpec("char1", "স্মার্ট মেয়ে", "নতুন বানানো ডায়ালগ", "youth_girl", targetStartSec = 1.0f),
+                com.example.video.DialogueLineSpec("char2", "দোকানদার", "আরেকটা মনগড়া কথা", "funny_male", targetStartSec = 5.0f)
+            ),
+            sfxCues = emptyList()
+        )
+        val reconciled = Cartoon2dGeneratorService.reconcileDialoguesWithPrompt(bKashPrompt, hallucinatedStoryboard, 15)
+        assertEquals(2, reconciled.dialogueLines.size)
+        assertEquals("ভাইয়া, আমার ১০০০ টাকা ক্যাশআউট করতে কত খরচ হবে?", reconciled.dialogueLines[0].text)
+        assertEquals("একদম কম, মাত্র হাজারে এক লাখ!", reconciled.dialogueLines[1].text)
+        assertEquals("char1", reconciled.dialogueLines[0].speakerId)
+        assertEquals("char2", reconciled.dialogueLines[1].speakerId)
+
+        // Storyboard prompt itself embeds locked verbatim dialogues
+        val spec = CartoonVideoSpecResolver.resolveAspectSpec("9:16", CartoonRatioPreset.PORTRAIT_9_16)
+        val sbReq = Cartoon2dGeneratorService.buildStoryboardRequestJson(
+            prompt = bKashPrompt,
+            aspectSpec = spec,
+            durationSec = 15,
+            outputLanguage = ShortsOutputLanguage.BANGLA,
+            enableVoiceAndSfx = true
+        )
+        assertTrue(sbReq.contains("MANDATORY VERBATIM DIALOGUES FROM PROMPT"))
+        assertTrue(sbReq.contains("হাজারে এক লাখ!"))
+
+        // Gemini Live dubbing wraps lines strictly inside [SCRIPT]...[/SCRIPT]
+        val dubSys = CartoonVoiceSynthesizer.buildDubbingSystemInstruction(CartoonVoiceCatalog.findPreset("youth_girl"))
+        assertTrue(dubSys.contains("NEVER answer questions inside the script"))
+        val dubUser = CartoonVoiceSynthesizer.buildDubbingUserMessage("ভাইয়া ১০০ টাকা দিন")
+        assertTrue(dubUser.contains("[SCRIPT]ভাইয়া ১০০ টাকা দিন[/SCRIPT]"))
+
+        // Apostrophe inside JS // comment no longer fails validation, while unbalanced [] IS caught
+        val jsWithApostropheComment = """
+            Here is your animation:
+            ```javascript
+            // Character's funny bounce
+            function renderFrame(ctx, W, H, t, duration) {
+              drawDaylightBackdrop(ctx, W, H, t);
+            }
+            ```
+            Enjoy!
+        """.trimIndent()
+        val extractedJs = Cartoon2dGeneratorService.extractPlainJsCode(
+            "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"${jsWithApostropheComment.replace("\"", "\\\"").replace("\n", "\\n")}\"}]}}]}"
+        )
+        assertNotNull(extractedJs)
+        val validatedJs = Cartoon2dGeneratorService.normalizeAndValidateJs(extractedJs!!)
+        assertNotNull(validatedJs)
+        assertFalse(validatedJs!!.contains("Enjoy!"))
+        assertEquals(null, Cartoon2dGeneratorService.normalizeAndValidateJs("function renderFrame(ctx, W, H, t, duration) { var arr = [1, 2; }"))
+
+        // Standalone HTML exposes upgraded modular helpers + smart speaker matching
+        val html = Cartoon2dGeneratorService.buildStandaloneHtml(spec, 15, validatedJs)
+        assertTrue(html.contains("function drawDaylightBackdrop"))
+        assertTrue(html.contains("function drawCartoonPerson"))
+        assertTrue(html.contains("qDigits === aDigits"))
     }
 }

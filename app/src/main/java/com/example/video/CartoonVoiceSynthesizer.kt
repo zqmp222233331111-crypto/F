@@ -6,7 +6,12 @@ import com.example.live.GeminiLiveClient
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -160,15 +165,35 @@ class CartoonVoiceSynthesizer(
                 voicePresetId = "mic"
             ) to rawMic
         } else if (dialogueLines.isNotEmpty() && apiKey.isNotBlank()) {
-            var cursorSec = 0.25f
-            for (line in dialogueLines.take(8)) {
-                val preset = CartoonVoiceCatalog.findPreset(line.voicePresetId)
-                val rawPcm = synthesizeSingleLineViaGeminiLive(
-                    apiKey = apiKey,
-                    text = line.text,
-                    preset = preset
-                ) ?: continue
-                var samples = trimSilence(rawPcm)
+            val cappedLines = dialogueLines.take(10)
+            val semaphore = Semaphore(3)
+            val synthesizedClips = coroutineScope {
+                cappedLines.map { line ->
+                    async {
+                        val preset = CartoonVoiceCatalog.findPreset(line.voicePresetId)
+                        semaphore.withPermit {
+                            var samples = synthesizeSingleLineViaGeminiLive(
+                                apiKey = apiKey,
+                                text = line.text,
+                                preset = preset
+                            )?.let { trimSilence(it) }
+
+                            if (samples == null || samples.size < 1200) {
+                                samples = synthesizeSingleLineViaGeminiLive(
+                                    apiKey = apiKey,
+                                    text = line.text,
+                                    preset = preset
+                                )?.let { trimSilence(it) }
+                            }
+                            Triple(line, preset, samples)
+                        }
+                    }
+                }.awaitAll()
+            }
+
+            var cursorSec = 0.20f
+            for ((line, preset, rawTrimmed) in synthesizedClips) {
+                var samples = rawTrimmed ?: continue
                 if (samples.size < 1200) continue
                 if (abs(preset.pitchShift - 1.0f) > 0.03f) {
                     samples = VoiceClipRecorder.applyOlaPitchShift(samples, preset.pitchShift)
@@ -376,8 +401,7 @@ class CartoonVoiceSynthesizer(
                                     JSONArray().put(
                                         JSONObject().put(
                                             "text",
-                                            "You are a professional human voice actor (${preset.actingDirection}). " +
-                                                "Speak ONLY the exact dialogue line given by the user naturally with genuine human emotion, warmth, and lively pacing—never robotic, never adding extra commentary, greetings, or explanations."
+                                            buildDubbingSystemInstruction(preset)
                                         )
                                     )
                                 )
@@ -409,7 +433,7 @@ class CartoonVoiceSynthesizer(
                                                 .put(
                                                     "parts",
                                                     JSONArray().put(
-                                                        JSONObject().put("text", text)
+                                                        JSONObject().put("text", buildDubbingUserMessage(text))
                                                     )
                                                 )
                                         )
@@ -459,6 +483,16 @@ class CartoonVoiceSynthesizer(
         private val moshi = Moshi.Builder().build()
         private val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
         private val mapAdapter = moshi.adapter<Map<String, Any?>>(mapType)
+
+        fun buildDubbingSystemInstruction(preset: CartoonVoicePreset): String =
+            "You are a human cartoon dubbing voice actor (${preset.actingDirection}) recording one line into a studio mic. " +
+                "NON-NEGOTIABLE VERBATIM DUBBING RULE: Read ALOUD ONLY the exact words inside [SCRIPT]...[/SCRIPT] word-for-word in their exact language and phrasing with expressive emotion and lively cartoon acting. " +
+                "NEVER answer questions inside the script, NEVER hold a conversation, NEVER respond to the speaker, NEVER translate, and NEVER add extra greetings, laughs, or commentary before or after the script."
+
+        fun buildDubbingUserMessage(dialogueText: String): String {
+            val cleaned = dialogueText.trim().replace("[SCRIPT]", "").replace("[/SCRIPT]", "")
+            return "Perform ONLY this exact script line verbatim aloud (do NOT reply to it or add any extra words):\n[SCRIPT]$cleaned[/SCRIPT]"
+        }
 
         fun resolveDialogueStartSec(
             cursorSec: Float,

@@ -108,11 +108,11 @@ object LiveToolDeclarations {
         functionDeclarations.put(
             fn(
                 name = "change_ayesha_outfit",
-                description = "Change Ayesha's visible dress/outfit on the live call screen right now ONLY when the user requests another dress, mentions a color/saree/top, or dislikes the current outfit. Never switch dresses unprompted.",
+                description = "Change Ayesha's visible dress/outfit right now ONLY when the user requests another dress, mentions a color/saree/top/jacket/bow, or dislikes the current outfit. Never switch dresses unprompted.",
                 properties = mapOf(
                     "outfit_id" to prop(
                         "STRING",
-                        "One of: white_floral, yellow, black_heart, red_rose, maroon_top, pink_saree, blue_saree, blue_saree_cheek, black_red_dupatta, red_bindi_saree, black_white_floral, or next"
+                        "One of: white_floral, yellow, black_heart, red_rose, maroon_top, pink_saree, blue_saree, blue_saree_cheek, black_red_dupatta, red_bindi_saree, black_white_floral, magenta_halter_saree, purple_cheek_saree, olive_gold_saree, black_net_saree, hot_pink_jacket, emerald_halter_saree, royal_purple_saree, maroon_bow_dress, lavender_net_saree, white_lavender_bow, royal_blue_saree, mint_floral_saree, or next"
                     )
                 ),
                 required = listOf("outfit_id")

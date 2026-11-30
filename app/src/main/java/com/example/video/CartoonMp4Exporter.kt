@@ -98,8 +98,14 @@ class CartoonMp4Exporter {
                 return CartoonMp4ExportOutcome.Failure("২ডি ক্যানভাস প্রস্তুত হতে পারেনি। নতুন করে কার্টুনটি তৈরি করে আবার চেষ্টা করুন।")
             }
 
-            // Verify frame 0 produces real bitmap bytes before opening MediaCodec/MediaMuxer
+            // Verify frame 0 renders without runtime JS errors before opening MediaCodec/MediaMuxer
             val testUrl = evaluateJs(readyWebView, "window.__ayeshaRenderAt(0)")
+            val runtimeErr = evaluateJs(readyWebView, "window.__ayeshaLastErr || ''").trim('"')
+            if (runtimeErr.isNotBlank() && runtimeErr != "null") {
+                return CartoonMp4ExportOutcome.Failure(
+                    "২ডি অ্যানিমেশনে রানটাইম ত্রুটি হয়েছে: ${runtimeErr.take(90)}"
+                )
+            }
             val testB64 = extractBase64Payload(testUrl)
             val testBmp = testB64?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }
                 ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
@@ -114,7 +120,9 @@ class CartoonMp4Exporter {
                 setInteger(MediaFormat.KEY_BIT_RATE, computeTargetBitrate(width, height))
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                }
             }
             val vEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             videoCodec = vEncoder
@@ -526,9 +534,9 @@ class CartoonMp4Exporter {
         if (!sourceFile.exists() || sourceFile.length() == 0L) return null
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val safePrefix = titleBn
-            .replace(Regex("""[^\p{L}\p{M}\p{N}_-]+"""), "_")
+            .replace(Regex("""[^\p{L}\p{M}\p{N}\u0980-\u09FF_-]+"""), "_")
             .trim('_')
-            .take(24)
+            .take(28)
             .ifBlank { "Ayesha_2D" }
         val fileName = "${safePrefix}_$stamp.mp4"
 
