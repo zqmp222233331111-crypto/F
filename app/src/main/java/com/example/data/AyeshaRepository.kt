@@ -6,8 +6,10 @@ import com.example.data.db.ChatMessageEntity
 import com.example.data.db.CustomCharacterEntity
 import com.example.data.db.GirlRelationEntity
 import com.example.data.db.MemoryEntity
+import com.example.persona.AyeshaMode
 import com.example.persona.GirlProfiles
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 class AyeshaRepository(
     private val db: AyeshaDatabase,
@@ -126,9 +128,10 @@ class AyeshaRepository(
         val existing = db.girlRelationDao().getById(profileId)
         if (existing != null) return existing
         val profile = GirlProfiles.findById(profileId)
+        val activeModeId = AyeshaMode.fromId(settingsRepository.settings.first().selectedModeId).id
         val created = GirlRelationEntity(
             profileId = profileId,
-            modeId = profile.defaultMode.id,
+            modeId = activeModeId,
             bondPoints = 0,
             dateScenarioId = "cozy_room",
             lastMessagePreview = profile.openingMessageBn,
@@ -140,6 +143,10 @@ class AyeshaRepository(
 
     suspend fun updateRelation(relation: GirlRelationEntity) {
         db.girlRelationDao().upsert(relation)
+    }
+
+    suspend fun updateAllGirlModes(modeId: String) {
+        db.girlRelationDao().updateAllModes(modeId)
     }
 
     suspend fun addBondPointsForProfile(profileId: String, delta: Int) {

@@ -203,7 +203,8 @@ fun AyeshaAppRoot(viewModel: AyeshaViewModel) {
                                     viewModel.closeGirlChat()
                                     currentTab = MainTab.SETTINGS
                                     activeSettingsSubPage = SettingsSubPage.CONNECTION
-                                }
+                                },
+                                fallbackMode = com.example.persona.AyeshaMode.fromId(settings.selectedModeId)
                             )
                         } else if (currentTab == MainTab.SETTINGS && subPage != null) {
                             Scaffold(
@@ -354,8 +355,12 @@ fun AyeshaAppRoot(viewModel: AyeshaViewModel) {
                                     Box(modifier = Modifier.weight(1f)) {
                                         when (currentTab) {
                                             MainTab.HOME -> HomeScreen(
+                                                activeMode = com.example.persona.AyeshaMode.fromId(settings.selectedModeId),
+                                                customCharacters = customCharacters,
+                                                selectedCustomCharacterId = settings.selectedCustomCharacterId,
                                                 girlRelations = girlRelations,
                                                 isKeyVerified = isKeyVerified,
+                                                onSelectMode = { mode, customId -> viewModel.selectMode(mode, customId) },
                                                 onOpenGirlChat = { profile -> viewModel.openGirlChat(profile.id) },
                                                 onOpenPersonaSettings = {
                                                     currentTab = MainTab.SETTINGS

@@ -30,9 +30,9 @@ object SystemInstructionBuilder {
         val activeName = when {
             mode == AyeshaMode.CUSTOM && relation != null && relation.customName.isNotBlank() ->
                 relation.customName.trim()
+            girlProfile != null -> girlProfile.nameBn
             mode == AyeshaMode.CUSTOM && customCharacter != null && customCharacter.name.isNotBlank() ->
                 customCharacter.name.trim()
-            girlProfile != null -> girlProfile.nameBn
             effectiveVoice.gender == VoiceGender.MALE -> "আয়ান"
             else -> "আয়শা"
         }
@@ -139,7 +139,7 @@ object SystemInstructionBuilder {
                         sb.appendLine(relation.customDescription.trim())
                     }
                 } else if (customCharacter != null) {
-                    sb.appendLine("- Character Name: ${customCharacter.name}")
+                    sb.appendLine("- Character Name: $activeName")
                     sb.appendLine("- Relationship / Role: ${customCharacter.relationshipRole}")
                     if (customCharacter.callUserAs.isNotBlank()) {
                         sb.appendLine("- MANDATORY USER ADDRESS NAME: Always address the user naturally as '${customCharacter.callUserAs}'.")
@@ -233,8 +233,8 @@ object SystemInstructionBuilder {
         }
         val activeName = when {
             mode == AyeshaMode.CUSTOM && relation != null && relation.customName.isNotBlank() -> relation.customName.trim()
-            mode == AyeshaMode.CUSTOM && customCharacter != null && customCharacter.name.isNotBlank() -> customCharacter.name.trim()
             girlProfile != null -> girlProfile.nameBn
+            mode == AyeshaMode.CUSTOM && customCharacter != null && customCharacter.name.isNotBlank() -> customCharacter.name.trim()
             else -> "আয়শা"
         }
 

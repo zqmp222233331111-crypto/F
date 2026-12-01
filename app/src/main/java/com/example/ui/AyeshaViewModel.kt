@@ -160,6 +160,7 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
     fun selectMode(mode: AyeshaMode, customCharId: String? = null) {
         viewModelScope.launch {
             settingsRepo.setSelectedMode(mode.id, customCharId)
+            repo.updateAllGirlModes(mode.id)
         }
     }
 

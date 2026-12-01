@@ -150,7 +150,6 @@ class LiveSessionManager(
 
             val displayName = when {
                 mode == AyeshaMode.CUSTOM && relation.customName.isNotBlank() -> relation.customName.trim()
-                mode == AyeshaMode.CUSTOM && customChar != null && customChar.name.isNotBlank() -> customChar.name.trim()
                 else -> profile.nameBn
             }
 

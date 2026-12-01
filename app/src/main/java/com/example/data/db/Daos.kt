@@ -98,6 +98,9 @@ interface GirlRelationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(relation: GirlRelationEntity)
 
+    @Query("UPDATE girl_relations SET modeId = :modeId")
+    suspend fun updateAllModes(modeId: String)
+
     @Query("DELETE FROM girl_relations")
     suspend fun deleteAll()
 }

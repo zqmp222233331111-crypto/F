@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.ChatMessageEntity
@@ -15,6 +17,7 @@ import com.example.data.db.GirlRelationEntity
 import com.example.live.CallType
 import com.example.live.LiveCallStatus
 import com.example.live.LiveCallUiState
+import com.example.persona.AyeshaMode
 import com.example.persona.AyeshaOutfit
 import com.example.persona.GirlProfiles
 import com.example.ui.LaunchCoverOverlay
@@ -85,19 +88,24 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `home screen renders 23 girl whatsapp list, story strip, 3 mode filters, and opens girl chat`() {
+    fun `home screen renders all 23 girls in girlfriend, wife, and custom modes`() {
         var openedId: String? = null
+        var selectedMode: AyeshaMode = AyeshaMode.CUSTOM
         composeTestRule.setContent {
             AyeshaTheme {
                 HomeScreen(
+                    activeMode = selectedMode,
+                    customCharacters = emptyList(),
+                    selectedCustomCharacterId = null,
                     girlRelations = listOf(
                         GirlRelationEntity(
                             profileId = "girl_01_ayesha",
-                            modeId = "girlfriend",
+                            modeId = selectedMode.id,
                             bondPoints = 90
                         )
                     ),
                     isKeyVerified = true,
+                    onSelectMode = { mode, _ -> selectedMode = mode },
                     onOpenGirlChat = { profile -> openedId = profile.id },
                     onOpenPersonaSettings = {},
                     onOpenConnectionSettings = {}
@@ -112,6 +120,15 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("mode_chip_custom").assertIsDisplayed()
         composeTestRule.onNodeWithTag("mode_chip_assistant").assertDoesNotExist()
         composeTestRule.onNodeWithTag("mode_chip_islamic").assertDoesNotExist()
+        // Custom mode shows custom banner AND all 23 girls (not empty!)
+        composeTestRule.onNodeWithTag("girls_chat_list")
+            .performScrollToNode(hasTestTag("home_custom_banner_card"))
+        composeTestRule.onNodeWithTag("home_custom_banner_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("girls_chat_list")
+            .performScrollToNode(hasTestTag("girl_chat_row_girl_23_mahi"))
+        composeTestRule.onNodeWithTag("girl_chat_row_girl_23_mahi").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("girls_chat_list")
+            .performScrollToNode(hasTestTag("girl_chat_row_girl_01_ayesha"))
         composeTestRule.onNodeWithTag("girl_chat_row_girl_01_ayesha").performClick()
         composeTestRule.waitForIdle()
         assertEquals("girl_01_ayesha", openedId)

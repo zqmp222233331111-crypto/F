@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
@@ -38,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,13 +49,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.db.CustomCharacterEntity
 import com.example.data.db.GirlRelationEntity
 import com.example.persona.AyeshaMode
 import com.example.persona.BondStage
@@ -75,39 +77,42 @@ import java.util.Locale
 
 @Composable
 fun HomeScreen(
+    activeMode: AyeshaMode,
+    customCharacters: List<CustomCharacterEntity>,
+    selectedCustomCharacterId: String?,
     girlRelations: List<GirlRelationEntity>,
     isKeyVerified: Boolean,
+    onSelectMode: (AyeshaMode, String?) -> Unit,
     onOpenGirlChat: (GirlProfile) -> Unit,
     onOpenPersonaSettings: () -> Unit,
     onOpenConnectionSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var selectedModeFilter by remember { mutableStateOf<AyeshaMode?>(null) }
 
     val relationMap = remember(girlRelations) {
         girlRelations.associateBy { it.profileId }
     }
 
-    val sortedAndFilteredGirls = remember(relationMap, searchQuery, selectedModeFilter) {
+    // All 23 girls are ALWAYS shown across every mode (গার্লফ্রেন্ড, ওয়াইফ, কাস্টম).
+    // Search only narrows results when the user explicitly types a search query.
+    val visibleGirls = remember(relationMap, searchQuery, activeMode) {
         val q = searchQuery.trim().lowercase()
         GirlProfiles.all
             .mapIndexed { idx, profile -> idx to profile }
             .filter { (_, profile) ->
                 val relation = relationMap[profile.id]
-                val effectiveMode = AyeshaMode.fromId(relation?.modeId ?: profile.defaultMode.id)
-                val matchesMode = selectedModeFilter == null || effectiveMode == selectedModeFilter
+                val effectiveMode = AyeshaMode.fromId(relation?.modeId ?: activeMode.id)
                 val displayName = if (effectiveMode == AyeshaMode.CUSTOM) {
                     relation?.customName?.trim()?.takeIf { it.isNotEmpty() } ?: profile.nameBn
                 } else {
                     profile.nameBn
                 }
-                val matchesQuery = q.isEmpty() ||
+                q.isEmpty() ||
                     displayName.lowercase().contains(q) ||
                     profile.personalityTagBn.lowercase().contains(q) ||
                     profile.vibeSummaryBn.lowercase().contains(q) ||
                     profile.outfit.labelBn.lowercase().contains(q)
-                matchesMode && matchesQuery
             }
             .sortedWith(
                 compareByDescending<Pair<Int, GirlProfile>> { (_, profile) ->
@@ -146,7 +151,7 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "২৩ জন আলাদা স্বভাব ও কণ্ঠ • চ্যাট বা কল বেছে নিন",
+                                text = "২৩ জন আলাদা স্বভাব ও কণ্ঠ • ${activeMode.titleBn} মোড (${activeMode.datingTagBn})",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -214,10 +219,10 @@ fun HomeScreen(
                     Spacer(Modifier.height(12.dp))
                 }
 
-                // Online Stories Strip (WhatsApp/imo style quick profiles across top)
+                // Online Stories Strip (all 23 girls always available)
                 item(key = "online_story_strip") {
                     Text(
-                        text = "এখন অনলাইন আছে",
+                        text = "এখন অনলাইন আছে (২৩ জন)",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
@@ -232,7 +237,7 @@ fun HomeScreen(
                     ) {
                         items(GirlProfiles.all, key = { "story_${it.id}" }) { profile ->
                             val relation = relationMap[profile.id]
-                            val effectiveMode = AyeshaMode.fromId(relation?.modeId ?: profile.defaultMode.id)
+                            val effectiveMode = AyeshaMode.fromId(relation?.modeId ?: activeMode.id)
                             val name = if (effectiveMode == AyeshaMode.CUSTOM) {
                                 relation?.customName?.trim()?.takeIf { it.isNotEmpty() } ?: profile.nameBn
                             } else {
@@ -298,8 +303,8 @@ fun HomeScreen(
                     Spacer(Modifier.height(8.dp))
                 }
 
-                // 3-Mode Filter Chips Row
-                item(key = "mode_filter_chips") {
+                // 3-Mode Selector Row (switches mode for all 23 girls without hiding anyone)
+                item(key = "mode_selector_chips") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -307,23 +312,19 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .testTag("home_mode_chips_row")
                     ) {
-                        item(key = "all") {
-                            FilterChip(
-                                selected = selectedModeFilter == null,
-                                onClick = { selectedModeFilter = null },
-                                label = { Text("সবাই (২৩)") },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.24f),
-                                    selectedLabelColor = MaterialTheme.colorScheme.secondary
-                                ),
-                                modifier = Modifier.testTag("mode_chip_all")
-                            )
-                        }
                         items(AyeshaMode.entries, key = { it.id }) { mode ->
+                            val selected = activeMode == mode
                             FilterChip(
-                                selected = selectedModeFilter == mode,
+                                selected = selected,
                                 onClick = {
-                                    selectedModeFilter = if (selectedModeFilter == mode) null else mode
+                                    onSelectMode(
+                                        mode,
+                                        if (mode == AyeshaMode.CUSTOM) {
+                                            selectedCustomCharacterId ?: customCharacters.firstOrNull()?.id
+                                        } else {
+                                            selectedCustomCharacterId
+                                        }
+                                    )
                                 },
                                 label = { Text("${mode.titleBn} • ${mode.datingTagBn}") },
                                 colors = FilterChipDefaults.filterChipColors(
@@ -337,37 +338,78 @@ fun HomeScreen(
                     Spacer(Modifier.height(6.dp))
                 }
 
-                if (sortedAndFilteredGirls.isEmpty()) {
-                    item(key = "empty_filter") {
+                // Custom Mode Quick Controls Card (shown cleanly above the 23 girls, never replacing them)
+                if (activeMode == AyeshaMode.CUSTOM) {
+                    item(key = "custom_mode_banner") {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            AyeshaCard(
+                                highlightBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                modifier = Modifier.testTag("home_custom_banner_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "কাস্টম মোড চালু — ২৩ জনই প্রস্তুত",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "নিচের যেকোনো মেয়ের সাথে নিজের মতো নির্দেশনায় চ্যাট বা কল করুন।",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(onClick = onOpenPersonaSettings) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("সাজান")
+                                    }
+                                }
+                                if (customCharacters.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(customCharacters, key = { it.id }) { ch ->
+                                            FilterChip(
+                                                selected = ch.id == selectedCustomCharacterId,
+                                                onClick = { onSelectMode(AyeshaMode.CUSTOM, ch.id) },
+                                                label = { Text("${ch.name} (${ch.relationshipRole})") }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (visibleGirls.isEmpty()) {
+                    item(key = "empty_search") {
                         Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)) {
                             AyeshaCard {
                                 Text(
-                                    text = "এই ফিল্টারে এখনো কেউ নেই",
+                                    text = "এই নামে কাউকে পাওয়া যায়নি",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "যেকোনো মেয়ের চ্যাটে ঢুকে উপরে প্রোফাইল থেকে তার মোড গার্লফ্রেন্ড, ওয়াইফ বা কাস্টমে পরিবর্তন করতে পারেন।",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                OutlinedButton(onClick = {
-                                    selectedModeFilter = null
-                                    searchQuery = ""
-                                }) {
-                                    Text("সবাইকে দেখুন")
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(onClick = { searchQuery = "" }) {
+                                    Text("সার্চ মুছে সবাইকে দেখুন")
                                 }
                             }
                         }
                     }
                 } else {
-                    items(sortedAndFilteredGirls, key = { it.id }) { profile ->
+                    items(visibleGirls, key = { it.id }) { profile ->
                         val relation = relationMap[profile.id]
                         GirlChatListRow(
                             profile = profile,
                             relation = relation,
+                            fallbackMode = activeMode,
                             onClick = { onOpenGirlChat(profile) }
                         )
                         HorizontalDivider(
@@ -405,9 +447,10 @@ fun HomeScreen(
 private fun GirlChatListRow(
     profile: GirlProfile,
     relation: GirlRelationEntity?,
+    fallbackMode: AyeshaMode,
     onClick: () -> Unit
 ) {
-    val effectiveMode = AyeshaMode.fromId(relation?.modeId ?: profile.defaultMode.id)
+    val effectiveMode = AyeshaMode.fromId(relation?.modeId ?: fallbackMode.id)
     val displayName = if (effectiveMode == AyeshaMode.CUSTOM) {
         relation?.customName?.trim()?.takeIf { it.isNotEmpty() } ?: profile.nameBn
     } else {
@@ -415,7 +458,16 @@ private fun GirlChatListRow(
     }
     val bondStage = BondStage.fromPoints(relation?.bondPoints ?: 0)
     val voiceOption = remember(profile.voiceName) { VoiceCatalog.findByName(profile.voiceName) }
-    val previewText = relation?.lastMessagePreview?.takeIf { it.isNotBlank() } ?: profile.openingMessageBn
+    val defaultPreview = when (effectiveMode) {
+        AyeshaMode.WIFE -> profile.openingMessageBn.replaceFirst("বস", "সোনা")
+        AyeshaMode.CUSTOM -> profile.openingMessageBn
+        AyeshaMode.GIRLFRIEND -> profile.openingMessageBn.replaceFirst("সোনা", "বস")
+    }
+    val previewText = if (relation != null && relation.lastMessageTime > 0L && relation.lastMessagePreview.isNotBlank()) {
+        relation.lastMessagePreview
+    } else {
+        defaultPreview
+    }
     val timeLabel = formatListTime(relation?.lastMessageTime ?: 0L)
 
     Row(

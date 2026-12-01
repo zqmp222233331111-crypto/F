@@ -120,7 +120,8 @@ fun GirlChatScreen(
     onClearChat: () -> Unit,
     onDismissError: () -> Unit,
     onOpenConnectionSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fallbackMode: AyeshaMode = profile.defaultMode
 ) {
     BackHandler { onBack() }
 
@@ -129,7 +130,7 @@ fun GirlChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
 
-    val effectiveMode = AyeshaMode.fromId(relation?.modeId ?: profile.defaultMode.id)
+    val effectiveMode = AyeshaMode.fromId(relation?.modeId ?: fallbackMode.id)
     val bondPoints = relation?.bondPoints ?: 0
     val bondStage = remember(bondPoints) { BondStage.fromPoints(bondPoints) }
     val dateScenario = remember(relation?.dateScenarioId) { DateScenario.fromId(relation?.dateScenarioId) }
@@ -433,10 +434,15 @@ fun GirlChatScreen(
 
                 if (messages.isEmpty()) {
                     item(key = "opening_greeting") {
+                        val openingText = when (effectiveMode) {
+                            AyeshaMode.WIFE -> profile.openingMessageBn.replaceFirst("বস", "সোনা")
+                            AyeshaMode.GIRLFRIEND -> profile.openingMessageBn.replaceFirst("সোনা", "বস")
+                            AyeshaMode.CUSTOM -> profile.openingMessageBn
+                        }
                         GirlIncomingBubble(
                             girlProfile = profile,
                             senderName = displayName,
-                            text = profile.openingMessageBn,
+                            text = openingText,
                             timestamp = null
                         )
                     }
