@@ -43,3 +43,37 @@ data class CallHistoryEntity(
     val characterName: String,
     val actionsJson: String = "[]"
 )
+
+@Entity(
+    tableName = "chat_messages",
+    indices = [Index(value = ["profileId", "timestamp"])]
+)
+data class ChatMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val profileId: String,
+    val sender: String, // "USER" or "GIRL"
+    val text: String,
+    val source: String = SOURCE_TEXT, // "TEXT" or "CALL"
+    val timestamp: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val SENDER_USER = "USER"
+        const val SENDER_GIRL = "GIRL"
+        const val SOURCE_TEXT = "TEXT"
+        const val SOURCE_CALL = "CALL"
+    }
+}
+
+@Entity(tableName = "girl_relations")
+data class GirlRelationEntity(
+    @PrimaryKey val profileId: String,
+    val modeId: String,
+    val bondPoints: Int = 0,
+    val dateScenarioId: String = "cozy_room",
+    val customName: String = "",
+    val customRole: String = "",
+    val customCallUserAs: String = "",
+    val customDescription: String = "",
+    val lastMessagePreview: String = "",
+    val lastMessageTime: Long = 0L
+)

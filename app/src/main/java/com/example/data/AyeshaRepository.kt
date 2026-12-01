@@ -2,8 +2,11 @@ package com.example.data
 
 import com.example.data.db.AyeshaDatabase
 import com.example.data.db.CallHistoryEntity
+import com.example.data.db.ChatMessageEntity
 import com.example.data.db.CustomCharacterEntity
+import com.example.data.db.GirlRelationEntity
 import com.example.data.db.MemoryEntity
+import com.example.persona.GirlProfiles
 import kotlinx.coroutines.flow.Flow
 
 class AyeshaRepository(
@@ -15,6 +18,7 @@ class AyeshaRepository(
     val customCharacters: Flow<List<CustomCharacterEntity>> =
         db.customCharacterDao().observeAllCharacters()
     val callHistory: Flow<List<CallHistoryEntity>> = db.callHistoryDao().observeAllHistory()
+    val girlRelations: Flow<List<GirlRelationEntity>> = db.girlRelationDao().observeAll()
 
     fun observeMemoriesForCharacter(characterId: String): Flow<List<MemoryEntity>> =
         db.memoryDao().observeMemoriesForCharacter(characterId)
@@ -74,6 +78,78 @@ class AyeshaRepository(
         db.memoryDao().deleteAllForCharacter(id)
     }
 
+    fun observeChatMessages(profileId: String): Flow<List<ChatMessageEntity>> =
+        db.chatMessageDao().observeMessagesForProfile(profileId)
+
+    suspend fun getRecentChatMessages(profileId: String, limit: Int = 20): List<ChatMessageEntity> =
+        db.chatMessageDao().getRecentMessagesDesc(profileId, limit).reversed()
+
+    suspend fun appendChatMessage(
+        profileId: String,
+        sender: String,
+        text: String,
+        source: String = ChatMessageEntity.SOURCE_TEXT
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val now = System.currentTimeMillis()
+        db.chatMessageDao().insert(
+            ChatMessageEntity(
+                profileId = profileId,
+                sender = sender,
+                text = clean,
+                source = source,
+                timestamp = now
+            )
+        )
+        val existing = getOrCreateRelation(profileId)
+        db.girlRelationDao().upsert(
+            existing.copy(
+                lastMessagePreview = clean.take(120),
+                lastMessageTime = now
+            )
+        )
+    }
+
+    suspend fun clearChatForProfile(profileId: String) {
+        db.chatMessageDao().deleteForProfile(profileId)
+        val existing = getOrCreateRelation(profileId)
+        db.girlRelationDao().upsert(
+            existing.copy(
+                lastMessagePreview = "",
+                lastMessageTime = 0L
+            )
+        )
+    }
+
+    suspend fun getOrCreateRelation(profileId: String): GirlRelationEntity {
+        val existing = db.girlRelationDao().getById(profileId)
+        if (existing != null) return existing
+        val profile = GirlProfiles.findById(profileId)
+        val created = GirlRelationEntity(
+            profileId = profileId,
+            modeId = profile.defaultMode.id,
+            bondPoints = 0,
+            dateScenarioId = "cozy_room",
+            lastMessagePreview = profile.openingMessageBn,
+            lastMessageTime = 0L
+        )
+        db.girlRelationDao().upsert(created)
+        return created
+    }
+
+    suspend fun updateRelation(relation: GirlRelationEntity) {
+        db.girlRelationDao().upsert(relation)
+    }
+
+    suspend fun addBondPointsForProfile(profileId: String, delta: Int) {
+        if (delta <= 0) return
+        val existing = getOrCreateRelation(profileId)
+        db.girlRelationDao().upsert(
+            existing.copy(bondPoints = (existing.bondPoints + delta).coerceAtMost(9999))
+        )
+    }
+
     suspend fun insertCallHistory(
         callType: String,
         durationSeconds: Long,
@@ -105,6 +181,8 @@ class AyeshaRepository(
         db.memoryDao().deleteAll()
         db.customCharacterDao().deleteAll()
         db.callHistoryDao().deleteAll()
+        db.chatMessageDao().deleteAll()
+        db.girlRelationDao().deleteAll()
         settingsRepository.resetAll()
     }
 }

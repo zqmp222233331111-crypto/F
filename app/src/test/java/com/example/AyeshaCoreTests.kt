@@ -5,16 +5,19 @@ import com.example.data.GeminiModelResolver
 import com.example.data.KeyVerificationResult
 import com.example.data.SensitiveDataFilter
 import com.example.data.UserSettings
+import com.example.data.db.ChatMessageEntity
 import com.example.data.db.CustomCharacterEntity
 import com.example.data.db.MemoryEntity
 import com.example.live.CallAutoMemorySummarizer
 import com.example.live.LiveToolDeclarations
 import com.example.live.LiveWebSearchService
+import com.example.live.TextChatService
 import com.example.persona.AyeshaEmotion
 import com.example.persona.AyeshaMode
 import com.example.persona.AyeshaOutfit
 import com.example.persona.BondStage
 import com.example.persona.DateScenario
+import com.example.persona.GirlProfiles
 import com.example.persona.OutfitRomanceTier
 import com.example.persona.SystemInstructionBuilder
 import com.example.persona.VoiceCatalog
@@ -322,5 +325,55 @@ class AyeshaCoreTests {
         assertEquals("Zephyr", VoiceCatalog.findByName("zephyr").name)
         assertEquals("Kore", VoiceCatalog.findByName("Kore").name)
         assertEquals("Sulafat", VoiceCatalog.findByName("Puck").name)
+    }
+
+    @Test
+    fun `23 girl profiles have unique names, outfits, and distinct edited voice signatures with continuity`() {
+        val girls = GirlProfiles.all
+        assertEquals(23, girls.size)
+        assertEquals(23, girls.map { it.id }.distinct().size)
+        assertEquals(23, girls.map { it.nameBn }.distinct().size)
+        assertEquals(AyeshaOutfit.entries.toSet(), girls.map { it.outfit }.toSet())
+
+        // Every one of the 23 girls must have a distinct (voiceName, voicePitch, voiceSpeed) edit
+        val voiceSignatures = girls.map { "${it.voiceName}_${it.voicePitch}_${it.voiceSpeed}" }.distinct()
+        assertEquals(23, voiceSignatures.size)
+        assertEquals(14, girls.map { it.voiceName }.distinct().size)
+
+        val tania = GirlProfiles.findById("girl_02_tania")
+        assertEquals("তানিয়া", tania.nameBn)
+
+        val continuityMessages = listOf(
+            ChatMessageEntity(
+                id = 1L,
+                profileId = tania.id,
+                sender = ChatMessageEntity.SENDER_USER,
+                text = "হলুদ ড্রেসে তোমাকে খুব মিষ্টি লাগছে তানিয়া",
+                source = ChatMessageEntity.SOURCE_TEXT
+            ),
+            ChatMessageEntity(
+                id = 2L,
+                profileId = tania.id,
+                sender = ChatMessageEntity.SENDER_GIRL,
+                text = "বস, একটু কাছে এসে বলো না কথাটা!",
+                source = ChatMessageEntity.SOURCE_TEXT
+            )
+        )
+        val instruction = SystemInstructionBuilder.build(
+            settings = UserSettings(),
+            mode = AyeshaMode.GIRLFRIEND,
+            customCharacter = null,
+            memories = emptyList(),
+            effectiveVoice = VoiceCatalog.findByName(tania.voiceName),
+            initialOutfit = tania.outfit,
+            girlProfile = tania,
+            recentChatMessages = continuityMessages
+        )
+        assertTrue(instruction.contains("তানিয়া"))
+        assertTrue(instruction.contains("SEAMLESS CONVERSATION CONTINUITY"))
+        assertTrue(instruction.contains("হলুদ ড্রেসে তোমাকে খুব মিষ্টি লাগছে"))
+
+        val replyJson = """{"candidates":[{"content":{"parts":[{"text":"এই বস, কথাটা আবার বলো তো!"}]}}]}"""
+        assertEquals("এই বস, কথাটা আবার বলো তো!", TextChatService.parseReplyText(replyJson))
     }
 }

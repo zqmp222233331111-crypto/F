@@ -65,3 +65,39 @@ interface CallHistoryDao {
     @Query("DELETE FROM call_history")
     suspend fun deleteAll()
 }
+
+@Dao
+interface ChatMessageDao {
+    @Query("SELECT * FROM chat_messages WHERE profileId = :profileId ORDER BY timestamp ASC, id ASC")
+    fun observeMessagesForProfile(profileId: String): Flow<List<ChatMessageEntity>>
+
+    @Query("SELECT * FROM chat_messages WHERE profileId = :profileId ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    suspend fun getRecentMessagesDesc(profileId: String, limit: Int = 24): List<ChatMessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(message: ChatMessageEntity): Long
+
+    @Query("DELETE FROM chat_messages WHERE profileId = :profileId")
+    suspend fun deleteForProfile(profileId: String)
+
+    @Query("DELETE FROM chat_messages")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface GirlRelationDao {
+    @Query("SELECT * FROM girl_relations")
+    fun observeAll(): Flow<List<GirlRelationEntity>>
+
+    @Query("SELECT * FROM girl_relations WHERE profileId = :profileId LIMIT 1")
+    fun observeById(profileId: String): Flow<GirlRelationEntity?>
+
+    @Query("SELECT * FROM girl_relations WHERE profileId = :profileId LIMIT 1")
+    suspend fun getById(profileId: String): GirlRelationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(relation: GirlRelationEntity)
+
+    @Query("DELETE FROM girl_relations")
+    suspend fun deleteAll()
+}

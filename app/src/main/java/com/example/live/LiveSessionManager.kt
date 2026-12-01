@@ -7,11 +7,13 @@ import androidx.core.content.ContextCompat
 import com.example.data.AyeshaRepository
 import com.example.data.KeystoreManager
 import com.example.data.SettingsRepository
+import com.example.data.db.ChatMessageEntity
 import com.example.persona.AyeshaEmotion
 import com.example.persona.AyeshaMode
 import com.example.persona.AyeshaOutfit
 import com.example.persona.BondStage
 import com.example.persona.DateScenario
+import com.example.persona.GirlProfiles
 import com.example.persona.SystemInstructionBuilder
 import com.example.persona.VoiceCatalog
 import kotlinx.coroutines.CoroutineScope
@@ -48,12 +50,13 @@ data class LiveCallUiState(
     val isRomanticMode: Boolean = true,
     val modeTitleBn: String = "গার্লফ্রেন্ড",
     val characterName: String = "আয়শা",
+    val profileId: String = "girl_01_ayesha",
     val errorMessageBn: String? = null
 )
 
 /**
- * Coordinates the end-to-end live audio/video companion lifecycle,
- * outfit/emotion/memory tool calls, and session history recording.
+ * Coordinates the end-to-end live audio/video companion lifecycle for any of the
+ * 23 independent girl profiles, maintaining seamless continuity with text chat.
  */
 class LiveSessionManager(
     private val context: Context,
@@ -71,7 +74,7 @@ class LiveSessionManager(
     private var liveClient: GeminiLiveClient? = null
     private var timerJob: Job? = null
     private var amplitudeJob: Job? = null
-    private var activeCharacterId: String = "default"
+    private var activeProfileId: String = "girl_01_ayesha"
     private var outfitChangeCount = 0
     private val callTranscriptLines = mutableListOf<String>()
 
@@ -80,6 +83,7 @@ class LiveSessionManager(
 
     fun startCall(
         callType: CallType,
+        profileId: String = "girl_01_ayesha",
         overrideMode: AyeshaMode? = null,
         overrideCustomCharacterId: String? = null
     ) {
@@ -94,8 +98,12 @@ class LiveSessionManager(
                 return@launch
             }
 
+            val profile = GirlProfiles.findById(profileId)
+            activeProfileId = profile.id
+
             val settings = settingsRepository.settings.first()
-            val mode = overrideMode ?: AyeshaMode.fromId(settings.selectedModeId)
+            val relation = repository.getOrCreateRelation(profile.id)
+            val mode = overrideMode ?: AyeshaMode.fromId(relation.modeId)
             val customCharId = overrideCustomCharacterId ?: settings.selectedCustomCharacterId
             val customChar = if (mode == AyeshaMode.CUSTOM && !customCharId.isNullOrBlank()) {
                 repository.getCustomCharacter(customCharId)
@@ -103,35 +111,30 @@ class LiveSessionManager(
                 null
             }
 
-            activeCharacterId = if (mode == AyeshaMode.CUSTOM && customChar != null) {
-                customChar.id
+            val effectiveVoice = VoiceCatalog.findByName(
+                if (mode == AyeshaMode.CUSTOM && customChar != null) customChar.voiceName else profile.voiceName
+            )
+            val effectivePitch = if (mode == AyeshaMode.CUSTOM && customChar != null) {
+                settings.voicePitch
             } else {
-                "mode_${mode.id}"
+                profile.voicePitch
+            }
+            val effectiveSpeed = if (mode == AyeshaMode.CUSTOM && customChar != null) {
+                settings.voiceSpeed
+            } else {
+                profile.voiceSpeed
             }
 
-            val voiceName = if (mode == AyeshaMode.CUSTOM && customChar != null) {
-                customChar.voiceName
-            } else {
-                settings.selectedVoice
-            }
-            val effectiveVoice = VoiceCatalog.findByName(voiceName)
             val memories = if (settings.memoryEnabled) {
-                repository.getMemoriesForCharacter(activeCharacterId)
+                repository.getMemoriesForCharacter(profile.id)
             } else {
                 emptyList()
             }
+            val recentChats = repository.getRecentChatMessages(profile.id, 14)
 
-            val fallbackOutfit = if (callType == CallType.VIDEO) {
-                AyeshaOutfit.YELLOW
-            } else {
-                AyeshaOutfit.WHITE_FLORAL
-            }
-            val initialOutfit = AyeshaOutfit.entries.firstOrNull {
-                it.id.equals(settings.selectedOutfitId, ignoreCase = true)
-            } ?: fallbackOutfit
-
-            val dateScenario = DateScenario.fromId(settings.selectedDateScenarioId)
-            val bondStage = BondStage.fromPoints(settings.bondPoints)
+            val initialOutfit = profile.outfit
+            val dateScenario = DateScenario.fromId(relation.dateScenarioId)
+            val bondStage = BondStage.fromPoints(relation.bondPoints)
 
             val instruction = SystemInstructionBuilder.build(
                 settings = settings,
@@ -139,11 +142,17 @@ class LiveSessionManager(
                 customCharacter = customChar,
                 memories = memories,
                 effectiveVoice = effectiveVoice,
-                initialOutfit = initialOutfit
+                initialOutfit = initialOutfit,
+                girlProfile = profile,
+                relation = relation,
+                recentChatMessages = recentChats
             )
 
-            val displayName = customChar?.name?.takeIf { mode == AyeshaMode.CUSTOM && it.isNotBlank() }
-                ?: if (effectiveVoice.gender.name == "MALE") "আয়ান" else "আয়শা"
+            val displayName = when {
+                mode == AyeshaMode.CUSTOM && relation.customName.isNotBlank() -> relation.customName.trim()
+                mode == AyeshaMode.CUSTOM && customChar != null && customChar.name.isNotBlank() -> customChar.name.trim()
+                else -> profile.nameBn
+            }
 
             outfitChangeCount = 0
             videoEncoder.resetThrottle()
@@ -163,6 +172,7 @@ class LiveSessionManager(
                 isRomanticMode = true,
                 modeTitleBn = mode.titleBn,
                 characterName = displayName,
+                profileId = profile.id,
                 errorMessageBn = null
             )
 
@@ -187,7 +197,7 @@ class LiveSessionManager(
                     appendTranscriptLine("User", text)
                 },
                 onModelTranscriptReceived = { text ->
-                    appendTranscriptLine("Ayesha", text)
+                    appendTranscriptLine(displayName, text)
                 },
                 onToolCall = { name, args ->
                     handleToolCall(name, args)
@@ -206,7 +216,10 @@ class LiveSessionManager(
                 mode = mode,
                 customCharacter = customChar,
                 dateScenario = dateScenario,
-                bondStage = bondStage
+                bondStage = bondStage,
+                girlProfile = profile,
+                relation = relation,
+                recentChatMessages = recentChats
             )
             client.connect(
                 LiveSessionConfig(
@@ -221,8 +234,8 @@ class LiveSessionManager(
 
             audioEngine.start(
                 scope = scope,
-                voicePitch = settings.voicePitch,
-                voiceSpeed = settings.voiceSpeed,
+                voicePitch = effectivePitch,
+                voiceSpeed = effectiveSpeed,
                 onPcmCaptured = { pcm16k ->
                     val status = _callState.value.status
                     if (status != LiveCallStatus.CONNECTING && status != LiveCallStatus.ERROR) {
@@ -258,7 +271,7 @@ class LiveSessionManager(
                 }
                 val key = args["key"]?.toString().orEmpty()
                 val value = args["value"]?.toString().orEmpty()
-                val saved = repository.saveMemory(activeCharacterId, key, value)
+                val saved = repository.saveMemory(activeProfileId, key, value)
                 if (saved) {
                     mapOf("success" to true, "message" to "স্থানীয়ভাবে সংরক্ষণ করা হয়েছে।")
                 } else {
@@ -267,7 +280,7 @@ class LiveSessionManager(
             }
             "delete_memory" -> {
                 val key = args["key"]?.toString().orEmpty()
-                val deleted = repository.deleteMemoryByKey(activeCharacterId, key)
+                val deleted = repository.deleteMemoryByKey(activeProfileId, key)
                 mapOf("success" to deleted)
             }
             "web_search" -> {
@@ -281,12 +294,6 @@ class LiveSessionManager(
                 val nextOutfit = AyeshaOutfit.fromIdOrCycle(requested, current)
                 _callState.update { it.copy(currentOutfit = nextOutfit) }
                 outfitChangeCount++
-                val attractionHooks = listOf(
-                    "এখনই এই ${nextOutfit.labelBn}-টা পরে তোমার সামনে একদম ঘেঁষে দাঁড়াও—পোশাকটার কাট, কোমর-গলার ভাঁজ আর গয়না কেমন ফিগারে মানিয়েছে তা রোমান্টিক আদরে বর্ণনা করে প্রশংসা চাও!",
-                    "নতুন ${nextOutfit.labelBn}-এর সাজে একটু ঘোরো আর ফিসফিসে দুষ্টু হাসিতে বলো—এই পোশাকের রং আর গয়নার সাথে শরীরের গড়ন দেখে ওর বুকের ভেতর কী চলছে!",
-                    "একদম পাশে এসে চোখে চোখ রেখে নতুন ${nextOutfit.labelBn} আর গয়না-আঁচল ছুঁয়ে দেখিয়ে আদুরে আবদার করো—কাছে এসে জড়িয়ে ধরে দেখতে!"
-                )
-                val dynamicDirection = attractionHooks[outfitChangeCount % attractionHooks.size]
                 mapOf(
                     "success" to true,
                     "outfit_id" to nextOutfit.id,
@@ -296,7 +303,7 @@ class LiveSessionManager(
                     "charm_cue" to nextOutfit.charmCueBn,
                     "romance_tier" to nextOutfit.romanceTier.labelBn,
                     "romance_intensity" to nextOutfit.romanceTier.intensityGuide,
-                    "message" to "পোশাক পরিবর্তন করে এখন ${nextOutfit.labelBn} (${nextOutfit.styleDetailsBn}) পরেছো! রোমাঞ্চ স্তর: ${nextOutfit.romanceTier.labelBn}। ফিগারের আবেদন: ${nextOutfit.figureAttractionBn}। $dynamicDirection"
+                    "message" to "পোশাক পরিবর্তন করে এখন ${nextOutfit.labelBn} (${nextOutfit.styleDetailsBn}) পরেছো! রোমাঞ্চ স্তর: ${nextOutfit.romanceTier.labelBn}।"
                 )
             }
             "set_ayesha_emotion" -> {
@@ -416,12 +423,13 @@ class LiveSessionManager(
         )
 
         val duration = snapshot.elapsedSeconds
-        val transcriptSnapshot = synchronized(callTranscriptLines) {
-            val joined = callTranscriptLines.joinToString("\n")
+        val transcriptListSnapshot = synchronized(callTranscriptLines) {
+            val copy = callTranscriptLines.toList()
             callTranscriptLines.clear()
-            joined
+            copy
         }
-        val charIdSnapshot = activeCharacterId
+        val transcriptSnapshot = transcriptListSnapshot.joinToString("\n")
+        val profileIdSnapshot = activeProfileId
 
         _callState.value = LiveCallUiState()
 
@@ -434,8 +442,26 @@ class LiveSessionManager(
                     characterName = snapshot.characterName
                 )
 
+                // Save call-to-chat continuity entry so text chat picks up seamlessly after call
+                val lastLinesSummary = transcriptListSnapshot
+                    .takeLast(3)
+                    .joinToString(" • ")
+                    .take(180)
+                val continuityText = if (lastLinesSummary.isNotBlank()) {
+                    "${snapshot.callType.labelBn} (${duration} সেঃ) — $lastLinesSummary"
+                } else {
+                    "${snapshot.callType.labelBn} সম্পন্ন হয়েছে (${duration} সেকেন্ড)"
+                }
+                repository.appendChatMessage(
+                    profileId = profileIdSnapshot,
+                    sender = ChatMessageEntity.SENDER_GIRL,
+                    text = continuityText,
+                    source = ChatMessageEntity.SOURCE_CALL
+                )
+
                 if (duration >= 8L) {
                     val timePoints = (6 + (duration / 15L).toInt()).coerceIn(6, 40)
+                    repository.addBondPointsForProfile(profileIdSnapshot, timePoints)
                     settingsRepository.addBondPoints(timePoints)
                 }
 
@@ -443,7 +469,7 @@ class LiveSessionManager(
                     val settings = settingsRepository.settings.first()
                     val apiKey = keystoreManager.getApiKey()
                     if (settings.memoryEnabled && !apiKey.isNullOrBlank()) {
-                        val existingKeys = repository.getMemoriesForCharacter(charIdSnapshot)
+                        val existingKeys = repository.getMemoriesForCharacter(profileIdSnapshot)
                             .map { it.factKey }
                         val extracted = callAutoMemorySummarizer.extractMemories(
                             apiKey = apiKey,
@@ -451,10 +477,12 @@ class LiveSessionManager(
                             existingKeys = existingKeys
                         )
                         extracted.forEach { fact ->
-                            repository.saveMemory(charIdSnapshot, fact.key, fact.value)
+                            repository.saveMemory(profileIdSnapshot, fact.key, fact.value)
                         }
                         if (extracted.isNotEmpty()) {
-                            settingsRepository.addBondPoints((extracted.size * 2).coerceAtMost(10))
+                            val memPts = (extracted.size * 2).coerceAtMost(10)
+                            repository.addBondPointsForProfile(profileIdSnapshot, memPts)
+                            settingsRepository.addBondPoints(memPts)
                         }
                     }
                 }

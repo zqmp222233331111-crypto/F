@@ -8,14 +8,18 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
-import com.example.data.UserSettings
+import com.example.data.db.ChatMessageEntity
+import com.example.data.db.GirlRelationEntity
 import com.example.live.CallType
 import com.example.live.LiveCallStatus
 import com.example.live.LiveCallUiState
 import com.example.persona.AyeshaOutfit
+import com.example.persona.GirlProfiles
 import com.example.ui.LaunchCoverOverlay
 import com.example.ui.screens.AudioCallScreen
+import com.example.ui.screens.GirlChatScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.VideoCallScreen
 import com.example.ui.screens.WelcomeScreen
@@ -81,33 +85,80 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `home screen renders dating profile hero, bond card, date moods, and only 3 mode chips`() {
+    fun `home screen renders 23 girl whatsapp list, story strip, 3 mode filters, and opens girl chat`() {
+        var openedId: String? = null
         composeTestRule.setContent {
             AyeshaTheme {
                 HomeScreen(
-                    settings = UserSettings(selectedModeId = "girlfriend", bondPoints = 90),
-                    customCharacters = emptyList(),
+                    girlRelations = listOf(
+                        GirlRelationEntity(
+                            profileId = "girl_01_ayesha",
+                            modeId = "girlfriend",
+                            bondPoints = 90
+                        )
+                    ),
                     isKeyVerified = true,
-                    onSelectMode = { _, _ -> },
-                    onSaveCustomCharacter = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onOpenGirlChat = { profile -> openedId = profile.id },
                     onOpenPersonaSettings = {},
-                    onStartAudioCall = {},
-                    onStartVideoCall = {},
                     onOpenConnectionSettings = {}
                 )
             }
         }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("dating_profile_hero").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("home_mode_chips_row").performScrollTo()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("mode_chip_girlfriend").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("mode_chip_wife").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("mode_chip_custom").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("girls_chat_list").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("online_girls_story_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("mode_chip_girlfriend").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("mode_chip_wife").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("mode_chip_custom").assertIsDisplayed()
         composeTestRule.onNodeWithTag("mode_chip_assistant").assertDoesNotExist()
         composeTestRule.onNodeWithTag("mode_chip_islamic").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("date_scenario_row").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("bond_progress_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("girl_chat_row_girl_01_ayesha").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("girl_01_ayesha", openedId)
+    }
+
+    @Test
+    fun `girl chat screen shows top bar audio and video call buttons and sends chat message`() {
+        var sentText = ""
+        val zara = GirlProfiles.findById("girl_04_zara")
+        composeTestRule.setContent {
+            AyeshaTheme {
+                GirlChatScreen(
+                    profile = zara,
+                    relation = GirlRelationEntity(profileId = zara.id, modeId = "girlfriend"),
+                    messages = listOf(
+                        ChatMessageEntity(
+                            id = 1L,
+                            profileId = zara.id,
+                            sender = ChatMessageEntity.SENDER_GIRL,
+                            text = zara.openingMessageBn,
+                            source = ChatMessageEntity.SOURCE_TEXT
+                        )
+                    ),
+                    isTyping = false,
+                    chatError = null,
+                    isKeyVerified = true,
+                    onBack = {},
+                    onSendMessage = { sentText = it },
+                    onStartAudioCall = {},
+                    onStartVideoCall = {},
+                    onChangeMode = {},
+                    onChangeDateScenario = {},
+                    onSaveCustomConfig = { _, _, _, _ -> },
+                    onClearChat = {},
+                    onDismissError = {},
+                    onOpenConnectionSettings = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("audio_call_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("video_call_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("chat_message_input").performTextInput("জারা কেমন আছো?")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("chat_send_button").assertIsEnabled().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("জারা কেমন আছো?", sentText)
     }
 
     @Test

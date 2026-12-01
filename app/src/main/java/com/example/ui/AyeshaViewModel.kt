@@ -13,22 +13,30 @@ import com.example.data.KeyVerificationResult
 import com.example.data.UserSettings
 import com.example.data.VoiceMood
 import com.example.data.db.CallHistoryEntity
+import com.example.data.db.ChatMessageEntity
 import com.example.data.db.CustomCharacterEntity
+import com.example.data.db.GirlRelationEntity
 import com.example.data.db.MemoryEntity
 import com.example.live.CallType
 import com.example.live.DailyGreetingScheduler
 import com.example.live.LiveCallUiState
+import com.example.live.TextChatResult
 import com.example.persona.AyeshaMode
 import com.example.persona.AyeshaOutfit
 import com.example.persona.DateScenario
+import com.example.persona.GirlProfiles
+import com.example.persona.SystemInstructionBuilder
 import com.example.persona.VoiceCatalog
 import com.example.persona.VoiceOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 sealed class ApiKeyVerifyUiState {
@@ -69,6 +77,18 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
 
     val callHistory: StateFlow<List<CallHistoryEntity>> = repo.callHistory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val girlRelations: StateFlow<List<GirlRelationEntity>> = repo.girlRelations
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _activeChatProfileId = MutableStateFlow<String?>(null)
+    val activeChatProfileId: StateFlow<String?> = _activeChatProfileId.asStateFlow()
+
+    private val _isSendingChatMessage = MutableStateFlow(false)
+    val isSendingChatMessage: StateFlow<Boolean> = _isSendingChatMessage.asStateFlow()
+
+    private val _chatError = MutableStateFlow<String?>(null)
+    val chatError: StateFlow<String?> = _chatError.asStateFlow()
 
     private val _apiKeyVerifyState = MutableStateFlow<ApiKeyVerifyUiState>(ApiKeyVerifyUiState.Idle)
     val apiKeyVerifyState: StateFlow<ApiKeyVerifyUiState> = _apiKeyVerifyState.asStateFlow()
@@ -267,6 +287,7 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
             settingsRepo.setSelectedMode(AyeshaMode.CUSTOM.id, characterId)
             liveSessionManager.startCall(
                 callType = CallType.AUDIO,
+                profileId = _activeChatProfileId.value ?: "girl_01_ayesha",
                 overrideMode = AyeshaMode.CUSTOM,
                 overrideCustomCharacterId = characterId
             )
@@ -342,11 +363,152 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun startAudioCall() {
-        liveSessionManager.startCall(CallType.AUDIO)
+    fun observeChatMessages(profileId: String): Flow<List<ChatMessageEntity>> =
+        repo.observeChatMessages(profileId)
+
+    fun openGirlChat(profileId: String) {
+        _activeChatProfileId.value = profileId
+        _chatError.value = null
+        viewModelScope.launch {
+            repo.getOrCreateRelation(profileId)
+        }
     }
 
-    fun startVideoCall() {
-        liveSessionManager.startCall(CallType.VIDEO)
+    fun closeGirlChat() {
+        _activeChatProfileId.value = null
+        _chatError.value = null
+    }
+
+    fun dismissChatError() {
+        _chatError.value = null
+    }
+
+    fun sendChatMessage(profileId: String, rawText: String) {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty() || _isSendingChatMessage.value) return
+
+        val apiKey = keystore.getApiKey()
+        if (apiKey.isNullOrBlank()) {
+            _chatError.value = "প্রথমে যাচাইকৃত Gemini API কী যোগ করুন।"
+            return
+        }
+
+        viewModelScope.launch {
+            _chatError.value = null
+            _isSendingChatMessage.value = true
+            try {
+                repo.appendChatMessage(
+                    profileId = profileId,
+                    sender = ChatMessageEntity.SENDER_USER,
+                    text = trimmed,
+                    source = ChatMessageEntity.SOURCE_TEXT
+                )
+
+                val result = withContext(Dispatchers.IO) {
+                    val profile = GirlProfiles.findById(profileId)
+                    val relation = repo.getOrCreateRelation(profileId)
+                    val mode = AyeshaMode.fromId(relation.modeId)
+                    val currentSettings = settings.value
+                    val customChar = if (mode == AyeshaMode.CUSTOM && !currentSettings.selectedCustomCharacterId.isNullOrBlank()) {
+                        repo.getCustomCharacter(currentSettings.selectedCustomCharacterId)
+                    } else {
+                        null
+                    }
+                    val effectiveVoice = VoiceCatalog.findByName(
+                        if (mode == AyeshaMode.CUSTOM && customChar != null) customChar.voiceName else profile.voiceName
+                    )
+                    val memories = if (currentSettings.memoryEnabled) {
+                        repo.getMemoriesForCharacter(profileId)
+                    } else {
+                        emptyList()
+                    }
+                    val recentHistory = repo.getRecentChatMessages(profileId, 24)
+                    val instruction = SystemInstructionBuilder.build(
+                        settings = currentSettings,
+                        mode = mode,
+                        customCharacter = customChar,
+                        memories = memories,
+                        effectiveVoice = effectiveVoice,
+                        initialOutfit = profile.outfit,
+                        girlProfile = profile,
+                        relation = relation,
+                        recentChatMessages = emptyList()
+                    )
+                    container.textChatService.sendMessage(
+                        apiKey = apiKey,
+                        systemInstruction = instruction,
+                        recentHistory = recentHistory,
+                        userMessage = trimmed
+                    )
+                }
+
+                when (result) {
+                    is TextChatResult.Success -> {
+                        repo.appendChatMessage(
+                            profileId = profileId,
+                            sender = ChatMessageEntity.SENDER_GIRL,
+                            text = result.replyText,
+                            source = ChatMessageEntity.SOURCE_TEXT
+                        )
+                        repo.addBondPointsForProfile(profileId, 2)
+                        settingsRepo.addBondPoints(2)
+                    }
+                    is TextChatResult.Error -> {
+                        _chatError.value = result.messageBn
+                    }
+                }
+            } finally {
+                _isSendingChatMessage.value = false
+            }
+        }
+    }
+
+    fun setGirlMode(profileId: String, mode: AyeshaMode) {
+        viewModelScope.launch {
+            val current = repo.getOrCreateRelation(profileId)
+            repo.updateRelation(current.copy(modeId = mode.id))
+        }
+    }
+
+    fun setGirlDateScenario(profileId: String, scenario: DateScenario) {
+        viewModelScope.launch {
+            val current = repo.getOrCreateRelation(profileId)
+            repo.updateRelation(current.copy(dateScenarioId = scenario.id))
+        }
+    }
+
+    fun saveGirlCustomConfig(
+        profileId: String,
+        name: String,
+        role: String,
+        callUserAs: String,
+        description: String
+    ) {
+        viewModelScope.launch {
+            val current = repo.getOrCreateRelation(profileId)
+            repo.updateRelation(
+                current.copy(
+                    modeId = AyeshaMode.CUSTOM.id,
+                    customName = name.trim(),
+                    customRole = role.trim(),
+                    customCallUserAs = callUserAs.trim(),
+                    customDescription = description.trim().take(com.example.ui.components.MAX_CUSTOM_DESCRIPTION_CHARS)
+                )
+            )
+        }
+    }
+
+    fun clearGirlChat(profileId: String) {
+        viewModelScope.launch {
+            repo.clearChatForProfile(profileId)
+        }
+    }
+
+    fun startAudioCall(profileId: String = _activeChatProfileId.value ?: "girl_01_ayesha") {
+        liveSessionManager.startCall(CallType.AUDIO, profileId = profileId)
+    }
+
+    fun startVideoCall(profileId: String = _activeChatProfileId.value ?: "girl_01_ayesha") {
+        liveSessionManager.startCall(CallType.VIDEO, profileId = profileId)
     }
 }

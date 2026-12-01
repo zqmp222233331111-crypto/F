@@ -50,10 +50,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.live.CallType
+import com.example.persona.GirlProfiles
 import com.example.ui.components.AyeshaIcons
 import com.example.ui.components.RelationshipNoticeDialog
 import com.example.ui.screens.ApiKeyScreen
 import com.example.ui.screens.AudioCallScreen
+import com.example.ui.screens.GirlChatScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PermissionsSetupScreen
@@ -71,6 +73,7 @@ import com.example.ui.theme.AyeshaTheme
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavySurface
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 
 enum class MainTab(
     val titleBn: String,
@@ -78,7 +81,7 @@ enum class MainTab(
     val unselectedIcon: ImageVector,
     val testTag: String
 ) {
-    HOME("হোম", Icons.Filled.Home, AyeshaIcons.HomeOutlined, "tab_home"),
+    HOME("চ্যাট", Icons.Filled.Home, AyeshaIcons.HomeOutlined, "tab_home"),
     HISTORY("ইতিহাস", AyeshaIcons.History, AyeshaIcons.History, "tab_history"),
     SETTINGS("সেটিংস", Icons.Filled.Settings, AyeshaIcons.SettingsOutlined, "tab_settings")
 }
@@ -93,9 +96,18 @@ fun AyeshaAppRoot(viewModel: AyeshaViewModel) {
     val customCharacters by viewModel.customCharacters.collectAsStateWithLifecycle()
     val memories by viewModel.allMemories.collectAsStateWithLifecycle()
     val callHistory by viewModel.callHistory.collectAsStateWithLifecycle()
+    val girlRelations by viewModel.girlRelations.collectAsStateWithLifecycle()
+    val activeChatProfileId by viewModel.activeChatProfileId.collectAsStateWithLifecycle()
+    val isSendingChatMessage by viewModel.isSendingChatMessage.collectAsStateWithLifecycle()
+    val chatError by viewModel.chatError.collectAsStateWithLifecycle()
     val playingVoiceName by viewModel.playingVoiceName.collectAsStateWithLifecycle()
     val voiceSampleError by viewModel.voiceSampleError.collectAsStateWithLifecycle()
     val relationshipNoticeMode by viewModel.showRelationshipNoticeMode.collectAsStateWithLifecycle()
+
+    val activeChatMessages by remember(activeChatProfileId) {
+        val pid = activeChatProfileId
+        if (pid != null) viewModel.observeChatMessages(pid) else flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     LaunchedEffect(Unit) {
         viewModel.refreshPermissions(context)
@@ -165,7 +177,35 @@ fun AyeshaAppRoot(viewModel: AyeshaViewModel) {
                         val useNavRail = maxWidth >= 700.dp
 
                         val subPage = activeSettingsSubPage
-                        if (currentTab == MainTab.SETTINGS && subPage != null) {
+                        val chatPid = activeChatProfileId
+                        if (currentTab == MainTab.HOME && chatPid != null) {
+                            val profile = GirlProfiles.findById(chatPid)
+                            val relation = girlRelations.firstOrNull { it.profileId == profile.id }
+                            GirlChatScreen(
+                                profile = profile,
+                                relation = relation,
+                                messages = activeChatMessages,
+                                isTyping = isSendingChatMessage,
+                                chatError = chatError,
+                                isKeyVerified = isKeyVerified,
+                                onBack = { viewModel.closeGirlChat() },
+                                onSendMessage = { text -> viewModel.sendChatMessage(profile.id, text) },
+                                onStartAudioCall = { viewModel.startAudioCall(profile.id) },
+                                onStartVideoCall = { viewModel.startVideoCall(profile.id) },
+                                onChangeMode = { mode -> viewModel.setGirlMode(profile.id, mode) },
+                                onChangeDateScenario = { scenario -> viewModel.setGirlDateScenario(profile.id, scenario) },
+                                onSaveCustomConfig = { name, role, callUserAs, desc ->
+                                    viewModel.saveGirlCustomConfig(profile.id, name, role, callUserAs, desc)
+                                },
+                                onClearChat = { viewModel.clearGirlChat(profile.id) },
+                                onDismissError = { viewModel.dismissChatError() },
+                                onOpenConnectionSettings = {
+                                    viewModel.closeGirlChat()
+                                    currentTab = MainTab.SETTINGS
+                                    activeSettingsSubPage = SettingsSubPage.CONNECTION
+                                }
+                            )
+                        } else if (currentTab == MainTab.SETTINGS && subPage != null) {
                             Scaffold(
                                 containerColor = NavyDeep
                             ) { innerPadding ->
@@ -314,36 +354,13 @@ fun AyeshaAppRoot(viewModel: AyeshaViewModel) {
                                     Box(modifier = Modifier.weight(1f)) {
                                         when (currentTab) {
                                             MainTab.HOME -> HomeScreen(
-                                                settings = settings,
-                                                customCharacters = customCharacters,
+                                                girlRelations = girlRelations,
                                                 isKeyVerified = isKeyVerified,
-                                                onSelectMode = { m, cId -> viewModel.selectMode(m, cId) },
-                                                onSelectDateScenario = { viewModel.setDateScenario(it) },
-                                                onSelectOutfit = { viewModel.setSelectedOutfit(it) },
-                                                onSaveCustomCharacter = { id, n, r, cu, l, v, i, d, f, e, s, t, onSaved ->
-                                                    viewModel.saveCustomCharacter(
-                                                        existingId = id,
-                                                        name = n,
-                                                        relationshipRole = r,
-                                                        callUserAs = cu,
-                                                        language = l,
-                                                        voiceName = v,
-                                                        interests = i,
-                                                        description = d,
-                                                        funLevel = f,
-                                                        emotionLevel = e,
-                                                        seriousnessLevel = s,
-                                                        talkativenessLevel = t,
-                                                        selectImmediately = true,
-                                                        onSaved = onSaved
-                                                    )
-                                                },
+                                                onOpenGirlChat = { profile -> viewModel.openGirlChat(profile.id) },
                                                 onOpenPersonaSettings = {
                                                     currentTab = MainTab.SETTINGS
                                                     activeSettingsSubPage = SettingsSubPage.PERSONA
                                                 },
-                                                onStartAudioCall = { viewModel.startAudioCall() },
-                                                onStartVideoCall = { viewModel.startVideoCall() },
                                                 onOpenConnectionSettings = {
                                                     currentTab = MainTab.SETTINGS
                                                     activeSettingsSubPage = SettingsSubPage.CONNECTION

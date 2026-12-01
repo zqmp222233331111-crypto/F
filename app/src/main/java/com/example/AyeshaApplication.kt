@@ -10,6 +10,7 @@ import com.example.data.db.AyeshaDatabase
 import com.example.live.CallAutoMemorySummarizer
 import com.example.live.LiveSessionManager
 import com.example.live.LiveWebSearchService
+import com.example.live.TextChatService
 import com.example.live.VoiceSamplePlayer
 
 class AppContainer(context: Context) {
@@ -22,6 +23,7 @@ class AppContainer(context: Context) {
     val repository by lazy(LazyThreadSafetyMode.NONE) { AyeshaRepository(database, settingsRepository, keystoreManager) }
     val liveWebSearchService by lazy(LazyThreadSafetyMode.NONE) { LiveWebSearchService() }
     val callAutoMemorySummarizer by lazy(LazyThreadSafetyMode.NONE) { CallAutoMemorySummarizer() }
+    val textChatService by lazy(LazyThreadSafetyMode.NONE) { TextChatService() }
     val liveSessionManager by lazy {
         LiveSessionManager(
             context = appContext,

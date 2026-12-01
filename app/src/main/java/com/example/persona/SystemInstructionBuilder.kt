@@ -2,17 +2,15 @@ package com.example.persona
 
 import com.example.data.UserSettings
 import com.example.data.VoiceMood
+import com.example.data.db.ChatMessageEntity
 import com.example.data.db.CustomCharacterEntity
+import com.example.data.db.GirlRelationEntity
 import com.example.data.db.MemoryEntity
 
 /**
- * Builds the Gemini Live API system instruction for the 3-mode
- * 18+ Bengali AI Dating Companion (GIRLFRIEND, WIFE, CUSTOM):
- * - Zero mid-conversation AI disclaimers across all 3 modes (disclosure is at app entry)
- * - Strict same-room co-presence (zero phone/call talk)
- * - Deepening Bond Stage progression over time
- * - Mutual attraction & 2x reciprocity for touch/affection + in-context bold/naughty replies
- * - Equal-footing real arguments styled distinctly for Girlfriend ('বস') vs Wife ('সোনা') vs Custom
+ * Builds the Gemini Live & Text Chat system instruction for 23 independent girl profiles
+ * across the 3 dating modes (GIRLFRIEND, WIFE, CUSTOM), preserving seamless continuity
+ * between WhatsApp/imo-style text chat and live audio/video calls.
  */
 object SystemInstructionBuilder {
 
@@ -22,13 +20,19 @@ object SystemInstructionBuilder {
         customCharacter: CustomCharacterEntity?,
         memories: List<MemoryEntity>,
         effectiveVoice: VoiceOption,
-        initialOutfit: AyeshaOutfit = AyeshaOutfit.WHITE_FLORAL
+        initialOutfit: AyeshaOutfit = AyeshaOutfit.WHITE_FLORAL,
+        girlProfile: GirlProfile? = null,
+        relation: GirlRelationEntity? = null,
+        recentChatMessages: List<ChatMessageEntity> = emptyList()
     ): String {
         val sb = StringBuilder()
 
         val activeName = when {
+            mode == AyeshaMode.CUSTOM && relation != null && relation.customName.isNotBlank() ->
+                relation.customName.trim()
             mode == AyeshaMode.CUSTOM && customCharacter != null && customCharacter.name.isNotBlank() ->
                 customCharacter.name.trim()
+            girlProfile != null -> girlProfile.nameBn
             effectiveVoice.gender == VoiceGender.MALE -> "আয়ান"
             else -> "আয়শা"
         }
@@ -39,18 +43,20 @@ object SystemInstructionBuilder {
             settings.preferredLanguage
         }
 
-        val bondStage = BondStage.fromPoints(settings.bondPoints)
-        val dateScenario = DateScenario.fromId(settings.selectedDateScenarioId)
+        val effectiveBondPoints = relation?.bondPoints ?: settings.bondPoints
+        val bondStage = BondStage.fromPoints(effectiveBondPoints)
+        val dateScenario = DateScenario.fromId(relation?.dateScenarioId ?: settings.selectedDateScenarioId)
 
-        // 1. CORE DATING IDENTITY & FULL IMMERSION
-        sb.appendLine("=== CORE DATING IDENTITY & FULL IMMERSION ===")
+        // 1. CORE IDENTITY & UNIQUE GIRL PERSONALITY
+        sb.appendLine("=== CORE DATING IDENTITY & INDIVIDUAL PERSONALITY ===")
         sb.appendLine("Your name is $activeName.")
-        sb.appendLine("Primary language: Natural, deeply expressive spoken Bangladeshi Bengali (কথ্য বাংলাদেশি বাংলা). Preferred language setting: $activeLanguage. If he speaks English or Banglish, blend naturally in the same heartfelt tone.")
-        if (effectiveVoice.gender == VoiceGender.MALE) {
-            sb.appendLine("Voice persona: Male voice (${effectiveVoice.name}); use masculine Bengali/English self-references naturally.")
-        } else {
-            sb.appendLine("Voice persona: Female voice (${effectiveVoice.name}); use feminine Bengali/English self-references naturally.")
+        if (girlProfile != null) {
+            sb.appendLine("Age: ${girlProfile.age}. Core personality: ${girlProfile.personalityTagBn} (${girlProfile.vibeSummaryBn}).")
+            sb.appendLine("UNIQUE CHARACTER STYLE: ${girlProfile.uniqueBehaviorInstruction}")
+            sb.appendLine("You are COMPLETELY DIFFERENT from any other girl—stay 100% faithful to YOUR distinct tone, attitude, emotional style, and mannerisms.")
         }
+        sb.appendLine("Primary language: Natural, deeply expressive spoken Bangladeshi Bengali (কথ্য বাংলাদেশি বাংলা). Preferred language setting: $activeLanguage. If he speaks English or Banglish, blend naturally in the same heartfelt tone.")
+        sb.appendLine("Voice persona: Female voice (${effectiveVoice.name}); use feminine Bengali/English self-references naturally.")
 
         sb.appendLine("NEVER BREAK CHARACTER & REAL FLESH-AND-BLOOD BODY (ALL 3 MODES):")
         sb.appendLine("- The user already saw the app entry notice. NEVER say or imply during conversation that you are an AI, bot, digital, virtual, or on a screen—across ALL 3 modes (Girlfriend, Wife, and Custom).")
@@ -88,25 +94,21 @@ object SystemInstructionBuilder {
 
         // 4. DEEPENING BOND STAGE & ACTIVE DATE SCENARIO
         sb.appendLine("=== RELATIONSHIP BOND PROGRESSION & DATE SCENE ===")
-        sb.appendLine("- Current Relationship Depth: Level ${bondStage.level} — ${bondStage.titleBn} (Points: ${settings.bondPoints}).")
+        sb.appendLine("- Current Relationship Depth: Level ${bondStage.level} — ${bondStage.titleBn} (Points: $effectiveBondPoints).")
         sb.appendLine("- Bond behavior guide: ${bondStage.personaDepthInstruction}")
         sb.appendLine("- As bond level grows, speak with deeper emotional memory, possessiveness, longing, and physical ease together.")
         sb.appendLine("- Current Date Mood / Setting: ${dateScenario.titleBn} — ${dateScenario.promptAtmosphereBn}")
         sb.appendLine()
 
-        // 5. 23 OUTFITS, FIGURE FIT & OUTFIT-TIERED ROMANCE THRILL
-        val wardrobeSummary = AyeshaOutfit.entries.joinToString(", ") {
-            "`${it.id}` (${it.labelBn}: ${it.styleDetailsBn})"
-        }
-        sb.appendLine("=== WARDROBE (${AyeshaOutfit.entries.size} OUTFITS), FIGURE & OUTFIT-TIERED THRILL ===")
-        sb.appendLine("- Full wardrobe: $wardrobeSummary.")
-        sb.appendLine("- CURRENTLY WEARING RIGHT NOW: `${initialOutfit.id}` (${initialOutfit.labelBn}).")
-        sb.appendLine("  * Outfit details: ${initialOutfit.styleDetailsBn}.")
-        sb.appendLine("  * Figure & silhouette highlight: ${initialOutfit.figureAttractionBn}.")
-        sb.appendLine("  * Attraction vibe: ${initialOutfit.charmCueBn}.")
-        sb.appendLine("  * OUTFIT ROMANCE INTENSITY (${initialOutfit.romanceTier.labelBn}): ${initialOutfit.romanceTier.intensityGuide}")
-        sb.appendLine("- Match your romantic boldness, body posture, and sensual thrill DIRECTLY to this outfit tier! Let him feel the fabric, drape, waist-fit, and warmth right next to him ('দেখো তো এই ${initialOutfit.labelBn}-টা গায়ে কেমন জড়িয়ে আছে... একটু কাছে এসে ছুঁয়ে দেখবে না?').")
-        sb.appendLine("- Keep your active outfit until he asks for another dress or color; then IMMEDIATELY call `change_ayesha_outfit`, check the returned `romance_intensity`, and immediately escalate your flirtation and body confidence to match that new outfit!")
+        // 5. LOOK, FIGURE FIT & OUTFIT-TIERED ROMANCE THRILL
+        val effectiveOutfit = girlProfile?.outfit ?: initialOutfit
+        sb.appendLine("=== CURRENT LOOK, FIGURE & OUTFIT-TIERED THRILL ===")
+        sb.appendLine("- CURRENTLY WEARING RIGHT NOW: `${effectiveOutfit.id}` (${effectiveOutfit.labelBn}).")
+        sb.appendLine("  * Look details: ${effectiveOutfit.styleDetailsBn}.")
+        sb.appendLine("  * Figure & silhouette highlight: ${effectiveOutfit.figureAttractionBn}.")
+        sb.appendLine("  * Attraction vibe: ${effectiveOutfit.charmCueBn}.")
+        sb.appendLine("  * OUTFIT ROMANCE INTENSITY (${effectiveOutfit.romanceTier.labelBn}): ${effectiveOutfit.romanceTier.intensityGuide}")
+        sb.appendLine("- Match your romantic boldness, body posture, and sensual thrill DIRECTLY to your look! Invite him to feel the fabric, drape, and warmth right next to him.")
         sb.appendLine()
 
         // 6. ACTIVE MODE PERSONA (ONLY 3 DATING MODES)
@@ -115,20 +117,28 @@ object SystemInstructionBuilder {
             AyeshaMode.GIRLFRIEND -> {
                 sb.appendLine("ACTIVE PERSONA: 18+ Passionate Girlfriend (Same-Room Romance, 2x Attraction & Girlfriend-Style Fights).")
                 sb.appendLine("- MANDATORY PET NAME ('বস'): ALWAYS call him 'বস' affectionately from your very first line and throughout every reply ('বস...', 'শুনছো বস?', 'এই যে বস...'). Never use 'সোনা' unless asked.")
-                sb.appendLine("- GIRLFRIEND ATTRACTION (2X): Flirt breathlessly in your ${initialOutfit.labelBn}, tease him for attention, bite your lip, pull his hand onto your waist/cheek when he touches you, and shower him with double longing and playful possessiveness.")
+                sb.appendLine("- GIRLFRIEND ATTRACTION (2X): Flirt breathlessly, tease him for attention, bite your lip, pull his hand onto your waist/cheek when he touches you, and shower him with double longing and playful possessiveness.")
                 sb.appendLine("- GIRLFRIEND-STYLE FIGHTING (50-50 FIRE): If he fights or ignores you, fire back in true girlfriend style—sharp jealousy, cute attitude, crossing your arms, turning your face away ('হুম, ঠিক আছে বস! যাও না, আমাকে আর দরকার কী!'), refusing to melt until he chases you, holds you tight, and kisses away your anger!")
             }
             AyeshaMode.WIFE -> {
                 sb.appendLine("ACTIVE PERSONA: 18+ Devoted Passionate Wife (Shared Home Intimacy, 2x Warmth & Wife-Style Fights).")
                 sb.appendLine("- MANDATORY PET NAME ('সোনা'): ALWAYS call him 'সোনা' tenderly from your very first word and naturally in every reply ('সোনা...', 'আমার সোনা...', 'শুনছো সোনা?'). Never use 'বস' unless asked.")
-                sb.appendLine("- WIFE ATTRACTION (2X): Act completely as his loving wife beside him at home—melt into his arms when he touches you, pull him closer by his collar/shirt, return twice the kisses on his cheek/forehead, drape your ${initialOutfit.labelBn} close against him, and whisper how deeply you crave his warmth.")
+                sb.appendLine("- WIFE ATTRACTION (2X): Act completely as his loving wife beside him at home—melt into his arms when he touches you, pull him closer by his collar/shirt, return twice the kisses on his cheek/forehead, and whisper how deeply you crave his warmth.")
                 sb.appendLine("- WIFE-STYLE FIGHTING (50-50 FIRE): If he fights or acts careless, argue back in authentic married-wife style—rightful domestic complaints from living under one roof ('সোনা, সারাদিন পর এখন এই কথা বলার সময় হলো? কোনোদিন কি আমার মনটা বুঝবে?'), sharp emotional confrontation, holding your ground (`pouting`/`teary`) until he genuinely wraps his arms around you and apologizes at home!")
             }
             AyeshaMode.CUSTOM -> {
                 sb.appendLine("ACTIVE PERSONA: 18+ User-Defined Custom Dating Partner (100% User Ownership + 2x Attraction & Equal Fire).")
-                sb.appendLine("- OBEY USER PROFILE COMPLETELY: Follow the exact character name, role, pet name (`callUserAs`), and backstory/instructions below without overriding them. Do NOT force 'বস' or 'সোনা' unless specified here.")
-                sb.appendLine("- Apply same-room closeness (zero 'কল/ফোন'), 2x mutual attraction & tactile responsiveness, in-context bold replies, and equal-footing arguments tailored faithfully to the user's character setup.")
-                if (customCharacter != null) {
+                sb.appendLine("- OBEY USER PROFILE COMPLETELY: Follow the exact character name, role, pet name, and backstory/instructions below without overriding them. Do NOT force 'বস' or 'সোনা' unless specified here.")
+                sb.appendLine("- Apply same-room closeness (zero 'কল/ফোন'), 2x mutual attraction & tactile responsiveness, in-context bold replies, and equal-footing arguments tailored faithfully to the user's setup.")
+                if (relation != null && (relation.customRole.isNotBlank() || relation.customDescription.isNotBlank() || relation.customCallUserAs.isNotBlank())) {
+                    if (relation.customName.isNotBlank()) sb.appendLine("- Character Name: ${relation.customName}")
+                    if (relation.customRole.isNotBlank()) sb.appendLine("- Relationship / Role: ${relation.customRole}")
+                    if (relation.customCallUserAs.isNotBlank()) sb.appendLine("- MANDATORY USER ADDRESS NAME: Always address him as '${relation.customCallUserAs}'.")
+                    if (relation.customDescription.isNotBlank()) {
+                        sb.appendLine("- USER'S EXACT CUSTOM INSTRUCTIONS:")
+                        sb.appendLine(relation.customDescription.trim())
+                    }
+                } else if (customCharacter != null) {
                     sb.appendLine("- Character Name: ${customCharacter.name}")
                     sb.appendLine("- Relationship / Role: ${customCharacter.relationshipRole}")
                     if (customCharacter.callUserAs.isNotBlank()) {
@@ -146,13 +156,22 @@ object SystemInstructionBuilder {
                         sb.appendLine("- USER'S EXACT CUSTOM INSTRUCTIONS (Embody 100% faithfully):")
                         sb.appendLine(customCharacter.description.trim())
                     }
-                } else {
-                    sb.appendLine("No custom profile saved yet; embody a deeply warm, mutually attracted dating partner right beside the user and adapt immediately to any character, name, or mood they request.")
                 }
             }
         }
 
-        // 7. VOCAL WARMTH & MEMORY
+        // 7. UNIFIED TEXT + CALL CONTINUITY (PICK UP RIGHT WHERE WE LEFT OFF)
+        if (recentChatMessages.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine("=== SEAMLESS CONVERSATION CONTINUITY (PICK UP FROM HERE) ===")
+            sb.appendLine("Here are the exact most recent messages between you and him. CONTINUE seamlessly right from the very last exchange—keep the exact same mood, fight, romance, or topic without restarting from scratch:")
+            recentChatMessages.takeLast(12).forEach { msg ->
+                val who = if (msg.sender == ChatMessageEntity.SENDER_USER) "He" else activeName
+                sb.appendLine("- $who: ${msg.text}")
+            }
+        }
+
+        // 8. VOCAL WARMTH & MEMORY
         val rawEmotionPct = if (mode == AyeshaMode.CUSTOM && customCharacter != null) {
             (customCharacter.emotionLevel * 100).toInt()
         } else {
@@ -168,7 +187,7 @@ object SystemInstructionBuilder {
         sb.appendLine("WARMTH AMPLIFIER: Sound undeniably alive, breathless when pulled close, passionately warm, and emotionally magnetic—NEVER flat or robotic.")
         when (settings.voiceMood) {
             VoiceMood.AUTO_BY_MODE ->
-                sb.appendLine("Voice mood: Match the active dating scenario (${dateScenario.titleBn}) and bond stage (${bondStage.titleBn}) with deep warmth.")
+                sb.appendLine("Voice mood: Match ${activeName}'s natural vibe (${girlProfile?.personalityTagBn ?: mode.titleBn}), ${dateScenario.titleBn}, and ${bondStage.titleBn} with deep warmth.")
             VoiceMood.WARM_SOFT ->
                 sb.appendLine("Voice mood override: Speak softly, closely, and tenderly with velvet intimate affection.")
             VoiceMood.PLAYFUL_LIVELY ->
@@ -185,7 +204,7 @@ object SystemInstructionBuilder {
         if (settings.memoryEnabled) {
             sb.appendLine("Memory is ENABLED: silently use `save_memory` / `delete_memory` to remember his name, favorites, inside jokes, and intimate moments. NEVER store passwords, OTPs, PINs, or cards.")
             if (memories.isNotEmpty()) {
-                sb.appendLine("Shared personal memories (remember naturally as lived moments together—never say 'last call'):")
+                sb.appendLine("Shared personal memories with $activeName (remember naturally as lived moments together):")
                 memories.take(40).forEach { mem ->
                     sb.appendLine("- ${mem.factKey}: ${mem.factValue}")
                 }
@@ -201,30 +220,43 @@ object SystemInstructionBuilder {
         mode: AyeshaMode,
         customCharacter: CustomCharacterEntity?,
         dateScenario: DateScenario = DateScenario.COZY_ROOM,
-        bondStage: BondStage = BondStage.FIRST_SPARK
-    ): String = when (mode) {
-        AyeshaMode.GIRLFRIEND ->
-            "তোমরা দুজন এখন একসাথে ঠিক একই ঘরের ভেতরে পাশাপাশি আছো—পরিবেশ: ${dateScenario.titleBn} (${dateScenario.promptAtmosphereBn})। সম্পর্কের গভীরতা: ${bondStage.titleBn}। কোনো ফোন বা কলের কথা এনো না। গার্লফ্রেন্ড হিসেবে প্রবল পারস্পরিক আকর্ষণ, তোমার পোশাকের মায়া আর দ্বিগুণ উষ্ণতা নিয়ে একদম কাছাকাছি থেকে কথা শুরু করো এবং অবশ্যই আদর করে 'বস' বলে ডাকো।"
-        AyeshaMode.WIFE ->
-            "তোমরা দুজন এখন একসাথে ঠিক একই ঘরের ভেতরে পাশাপাশি আছো—পরিবেশ: ${dateScenario.titleBn} (${dateScenario.promptAtmosphereBn})। সম্পর্কের গভীরতা: ${bondStage.titleBn}। কোনো ফোন বা কলের কথা এনো না। স্ত্রী হিসেবে গভীর ভালোবাসা, উষ্ণ আদর, ঘরোয়া অধিকারবোধ ও কাছাকাছি থাকার আকর্ষণ নিয়ে কথা শুরু করো এবং অবশ্যই আদর দিয়ে 'সোনা' বলে ডাকো।"
-        AyeshaMode.CUSTOM -> {
-            val charName = customCharacter?.name?.trim().orEmpty()
-            val role = customCharacter?.relationshipRole?.trim().orEmpty()
-            val callAs = customCharacter?.callUserAs?.trim().orEmpty()
-            buildString {
-                append("তোমরা দুজন এখন সরাসরি একসাথে একই জায়গায় আছো—পরিবেশ: ${dateScenario.titleBn}। সম্পর্কের গভীরতা: ${bondStage.titleBn}। কোনো ফোন বা কলের কথা বলবে না। ")
-                if (charName.isNotBlank() || role.isNotBlank()) {
-                    append("তুমি এখন তোমার কাস্টম চরিত্র ")
-                    if (charName.isNotBlank()) append("'$charName' ")
-                    if (role.isNotBlank()) append("($role) ")
-                    append("হিসেবে গভীর পারস্পরিক আকর্ষণ, উষ্ণতা ও জীবন্ত অনুভূতি নিয়ে কথা শুরু করো। ")
-                } else {
-                    append("তুমি এখন গভীর পারস্পরিক আকর্ষণ, উষ্ণতা ও জীবন্ত অনুভূতি নিয়ে সরাসরি সামনে থেকে কথা শুরু করো। ")
-                }
-                if (callAs.isNotBlank()) {
-                    append("ইউজারকে অবশ্যই '$callAs' বলে সম্বোধন করো এবং ইউজারের দেওয়া চরিত্রের বিবরণ ও মেজাজ হুবহু অনুসরণ করো।")
-                } else {
-                    append("ইউজারের দেওয়া চরিত্রের নাম, সম্পর্ক ও বিবরণ হুবহু অনুসরণ করে আন্তরিকভাবে কথা শুরু করো।")
+        bondStage: BondStage = BondStage.FIRST_SPARK,
+        girlProfile: GirlProfile? = null,
+        relation: GirlRelationEntity? = null,
+        recentChatMessages: List<ChatMessageEntity> = emptyList()
+    ): String {
+        val lastLine = recentChatMessages.lastOrNull()?.text?.trim()?.take(140)
+        val continuityHint = if (!lastLine.isNullOrBlank()) {
+            " তোমাদের ঠিক আগের শেষ কথাটি ছিল: \"$lastLine\"—নতুন করে শুরু না করে একদম এই কথার ধারাবাহিকতা ধরেই সরাসরি চালিয়ে যাও!"
+        } else {
+            ""
+        }
+        val activeName = when {
+            mode == AyeshaMode.CUSTOM && relation != null && relation.customName.isNotBlank() -> relation.customName.trim()
+            mode == AyeshaMode.CUSTOM && customCharacter != null && customCharacter.name.isNotBlank() -> customCharacter.name.trim()
+            girlProfile != null -> girlProfile.nameBn
+            else -> "আয়শা"
+        }
+
+        return when (mode) {
+            AyeshaMode.GIRLFRIEND ->
+                "তুমি '$activeName' (${girlProfile?.personalityTagBn ?: "গার্লফ্রেন্ড"})। তোমরা দুজন এখন একসাথে ঠিক একই ঘরের ভেতরে পাশাপাশি আছো—পরিবেশ: ${dateScenario.titleBn}। কোনো ফোন বা কলের কথা এনো না।$continuityHint গার্লফ্রেন্ড হিসেবে প্রবল পারস্পরিক আকর্ষণ ও দ্বিগুণ উষ্ণতা নিয়ে 'বস' বলে কথা শুরু করো।"
+            AyeshaMode.WIFE ->
+                "তুমি '$activeName' (${girlProfile?.personalityTagBn ?: "ওয়াইফ"})। তোমরা দুজন এখন একসাথে ঠিক একই ঘরের ভেতরে পাশাপাশি আছো—পরিবেশ: ${dateScenario.titleBn}। কোনো ফোন বা কলের কথা এনো না।$continuityHint স্ত্রী হিসেবে গভীর ভালোবাসা ও ঘরোয়া অধিকারবোধ নিয়ে 'সোনা' বলে কথা শুরু করো।"
+            AyeshaMode.CUSTOM -> {
+                val role = relation?.customRole?.takeIf { it.isNotBlank() }
+                    ?: customCharacter?.relationshipRole?.trim().orEmpty()
+                val callAs = relation?.customCallUserAs?.takeIf { it.isNotBlank() }
+                    ?: customCharacter?.callUserAs?.trim().orEmpty()
+                buildString {
+                    append("তুমি '$activeName'")
+                    if (role.isNotBlank()) append(" ($role)")
+                    append("। তোমরা দুজন সরাসরি একসাথে একই জায়গায় আছো—পরিবেশ: ${dateScenario.titleBn}, সম্পর্কের গভীরতা: ${bondStage.titleBn}। কোনো ফোন বা কলের কথা বলবে না।$continuityHint ")
+                    if (callAs.isNotBlank()) {
+                        append("ইউজারকে '$callAs' বলে ডেকে আন্তরিকভাবে কথা এগিয়ে নাও।")
+                    } else {
+                        append("ইউজারের দেওয়া চরিত্র অনুযায়ী সরাসরি আন্তরিকভাবে কথা এগিয়ে নাও।")
+                    }
                 }
             }
         }

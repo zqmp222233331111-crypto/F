@@ -11,15 +11,19 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         MemoryEntity::class,
         CustomCharacterEntity::class,
-        CallHistoryEntity::class
+        CallHistoryEntity::class,
+        ChatMessageEntity::class,
+        GirlRelationEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AyeshaDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     abstract fun customCharacterDao(): CustomCharacterDao
     abstract fun callHistoryDao(): CallHistoryDao
+    abstract fun chatMessageDao(): ChatMessageDao
+    abstract fun girlRelationDao(): GirlRelationDao
 
     companion object {
         @Volatile
@@ -55,6 +59,42 @@ abstract class AyeshaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS chat_messages (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        profileId TEXT NOT NULL,
+                        sender TEXT NOT NULL,
+                        text TEXT NOT NULL,
+                        source TEXT NOT NULL,
+                        timestamp INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_chat_messages_profileId_timestamp ON chat_messages (profileId, timestamp)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS girl_relations (
+                        profileId TEXT NOT NULL PRIMARY KEY,
+                        modeId TEXT NOT NULL,
+                        bondPoints INTEGER NOT NULL,
+                        dateScenarioId TEXT NOT NULL,
+                        customName TEXT NOT NULL,
+                        customRole TEXT NOT NULL,
+                        customCallUserAs TEXT NOT NULL,
+                        customDescription TEXT NOT NULL,
+                        lastMessagePreview TEXT NOT NULL,
+                        lastMessageTime INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AyeshaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -62,7 +102,7 @@ abstract class AyeshaDatabase : RoomDatabase() {
                     AyeshaDatabase::class.java,
                     "ayesha_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }
