@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.busgame.BusGameScreen
 import com.example.live.CallType
 import com.example.persona.GirlProfiles
 import com.example.ui.components.AyeshaIcons
@@ -82,6 +83,7 @@ enum class MainTab(
     val testTag: String
 ) {
     HOME("চ্যাট", Icons.Filled.Home, AyeshaIcons.HomeOutlined, "tab_home"),
+    BUS_GAME("বাস গেম", AyeshaIcons.DirectionsBus, AyeshaIcons.DirectionsBus, "tab_bus_game"),
     HISTORY("ইতিহাস", AyeshaIcons.History, AyeshaIcons.History, "tab_history"),
     SETTINGS("সেটিংস", Icons.Filled.Settings, AyeshaIcons.SettingsOutlined, "tab_settings")
 }
@@ -178,7 +180,12 @@ fun AyeshaAppRoot(viewModel: AyeshaViewModel) {
 
                         val subPage = activeSettingsSubPage
                         val chatPid = activeChatProfileId
-                        if (currentTab == MainTab.HOME && chatPid != null) {
+                        if (currentTab == MainTab.BUS_GAME) {
+                            BusGameScreen(
+                                engine = viewModel.busGameEngine,
+                                onExitGame = { currentTab = MainTab.HOME }
+                            )
+                        } else if (currentTab == MainTab.HOME && chatPid != null) {
                             val profile = GirlProfiles.findById(chatPid)
                             val relation = girlRelations.firstOrNull { it.profileId == profile.id }
                             GirlChatScreen(
@@ -383,6 +390,8 @@ fun AyeshaAppRoot(viewModel: AyeshaViewModel) {
                                                 isKeyVerified = isKeyVerified,
                                                 onOpenSubPage = { activeSettingsSubPage = it }
                                             )
+
+                                            MainTab.BUS_GAME -> Unit
                                         }
                                     }
                                 }

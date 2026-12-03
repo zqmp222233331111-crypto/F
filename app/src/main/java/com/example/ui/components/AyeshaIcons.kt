@@ -1405,4 +1405,46 @@ object AyeshaIcons {
             close()
         }
     }
+
+    val DirectionsBus: ImageVector by lazy {
+        icon("DirectionsBus") {
+            moveTo(4f, 16f)
+            curveToRelative(0f, 0.88f, 0.39f, 1.67f, 1f, 2.22f)
+            verticalLineTo(20f)
+            curveToRelative(0f, 0.55f, 0.45f, 1f, 1f, 1f)
+            horizontalLineToRelative(1f)
+            curveToRelative(0.55f, 0f, 1f, -0.45f, 1f, -1f)
+            verticalLineToRelative(-1f)
+            horizontalLineToRelative(8f)
+            verticalLineToRelative(1f)
+            curveToRelative(0f, 0.55f, 0.45f, 1f, 1f, 1f)
+            horizontalLineToRelative(1f)
+            curveToRelative(0.55f, 0f, 1f, -0.45f, 1f, -1f)
+            verticalLineToRelative(-1.78f)
+            curveToRelative(0.61f, -0.55f, 1f, -1.34f, 1f, -2.22f)
+            verticalLineTo(6f)
+            curveToRelative(0f, -3.5f, -3.58f, -4f, -8f, -4f)
+            reflectiveCurveTo(4f, 2.5f, 4f, 6f)
+            verticalLineToRelative(10f)
+            close()
+            moveTo(7.5f, 17f)
+            curveToRelative(-0.83f, 0f, -1.5f, -0.67f, -1.5f, -1.5f)
+            reflectiveCurveTo(6.67f, 14f, 7.5f, 14f)
+            reflectiveCurveToRelative(1.5f, 0.67f, 1.5f, 1.5f)
+            reflectiveCurveTo(8.33f, 17f, 7.5f, 17f)
+            close()
+            moveTo(16.5f, 17f)
+            curveToRelative(-0.83f, 0f, -1.5f, -0.67f, -1.5f, -1.5f)
+            reflectiveCurveToRelative(0.67f, -1.5f, 1.5f, -1.5f)
+            reflectiveCurveToRelative(1.5f, 0.67f, 1.5f, 1.5f)
+            reflectiveCurveToRelative(-0.67f, 1.5f, -1.5f, 1.5f)
+            close()
+            moveTo(18f, 11f)
+            horizontalLineTo(6f)
+            verticalLineTo(6f)
+            horizontalLineToRelative(12f)
+            verticalLineToRelative(5f)
+            close()
+        }
+    }
 }

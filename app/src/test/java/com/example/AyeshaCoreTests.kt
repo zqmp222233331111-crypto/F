@@ -1,5 +1,10 @@
 package com.example
 
+import com.example.busgame.BangladeshiRoute
+import com.example.busgame.BusLivery
+import com.example.busgame.BusNpcCatalog
+import com.example.busgame.HotelFoodItem
+import com.example.busgame.defaultPassengers
 import com.example.data.ApiKeyVerifier
 import com.example.data.GeminiModelResolver
 import com.example.data.KeyVerificationResult
@@ -375,5 +380,19 @@ class AyeshaCoreTests {
 
         val replyJson = """{"candidates":[{"content":{"parts":[{"text":"এই বস, কথাটা আবার বলো তো!"}]}}]}"""
         assertEquals("এই বস, কথাটা আবার বলো তো!", TextChatService.parseReplyText(replyJson))
+    }
+
+    @Test
+    fun `bangladeshi bus simulator routes, bridges, liveries, hotel foods, and npcs are properly configured`() {
+        assertEquals(3, BangladeshiRoute.entries.size)
+        assertTrue(BangladeshiRoute.DHAKA_KISHOREGANJ.bannerBn.contains("ভৈরব সেতু"))
+        assertTrue(BangladeshiRoute.DHAKA_BARISHAL.bannerBn.contains("পদ্মা সেতু"))
+        assertEquals(4, BusLivery.entries.size)
+        assertEquals(4, HotelFoodItem.entries.size)
+        assertEquals(5, defaultPassengers().size)
+        assertTrue(defaultPassengers().any { it.isModernFemale && it.nameBn == "তানিশা" })
+        assertTrue(BusNpcCatalog.helperSuman.cannedFunnyResponsesBn.isNotEmpty())
+        assertTrue(BusNpcCatalog.hotelMaster.cannedFunnyResponsesBn.isNotEmpty())
+        assertTrue(BusNpcCatalog.tanishaStop.isModernFemale)
     }
 }

@@ -8,6 +8,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AyeshaApplication
+import com.example.busgame.BusGameEngine
 import com.example.data.AccentTheme
 import com.example.data.KeyVerificationResult
 import com.example.data.UserSettings
@@ -61,6 +62,13 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
     private val verifier = container.apiKeyVerifier
     val liveSessionManager = container.liveSessionManager
     private val voiceSamplePlayer = container.voiceSamplePlayer
+
+    val busGameEngine = BusGameEngine(
+        context = application,
+        scope = viewModelScope,
+        keystoreManager = keystore,
+        textChatService = container.textChatService
+    )
 
     val settings: StateFlow<UserSettings> = settingsRepo.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserSettings())
@@ -511,5 +519,10 @@ class AyeshaViewModel(application: Application) : AndroidViewModel(application) 
 
     fun startVideoCall(profileId: String = _activeChatProfileId.value ?: "girl_01_ayesha") {
         liveSessionManager.startCall(CallType.VIDEO, profileId = profileId)
+    }
+
+    override fun onCleared() {
+        busGameEngine.release()
+        super.onCleared()
     }
 }

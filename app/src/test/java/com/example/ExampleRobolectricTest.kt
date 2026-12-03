@@ -12,11 +12,18 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import com.example.busgame.BusGameEngine
+import com.example.busgame.BusGameScreen
+import com.example.busgame.BusNpcCatalog
+import com.example.busgame.HotelFoodItem
+import com.example.busgame.PlayerRole
+import com.example.data.KeystoreManager
 import com.example.data.db.ChatMessageEntity
 import com.example.data.db.GirlRelationEntity
 import com.example.live.CallType
 import com.example.live.LiveCallStatus
 import com.example.live.LiveCallUiState
+import com.example.live.TextChatService
 import com.example.persona.AyeshaMode
 import com.example.persona.AyeshaOutfit
 import com.example.persona.GirlProfiles
@@ -27,6 +34,10 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.VideoCallScreen
 import com.example.ui.screens.WelcomeScreen
 import com.example.ui.theme.AyeshaTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -230,5 +241,79 @@ class ExampleRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("video_expanded_character").assertIsDisplayed()
         composeTestRule.onNodeWithTag("video_screen_share").assertDoesNotExist()
+    }
+
+    @Test
+    fun `bus game screen shows left throttle brake and right two-arrow controls, role swap, hotel, and clean recording`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val engine = BusGameEngine(
+            context = context,
+            scope = scope,
+            keystoreManager = KeystoreManager(context),
+            textChatService = TextChatService()
+        )
+
+        var exited = false
+        composeTestRule.setContent {
+            AyeshaTheme {
+                BusGameScreen(
+                    engine = engine,
+                    onExitGame = { exited = true },
+                    enableGlSurface = false
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Verify exact requested layout: Left = Brake & Throttle, Right = 2 Arrow buttons (no wheel)
+        composeTestRule.onNodeWithTag("bus_game_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("bus_brake_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("bus_throttle_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("bus_steer_left_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("bus_steer_right_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("bus_horn_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("bus_record_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("bus_orientation_btn").assertIsDisplayed()
+
+        // Swap to Helper role inside bus and collect a passenger's fare
+        val cashBefore = engine.state.value.cashTaka
+        composeTestRule.onNodeWithTag("bus_role_swap_btn").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(PlayerRole.HELPER, engine.state.value.role)
+        composeTestRule.onNodeWithTag("fare_btn_p1").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(engine.state.value.cashTaka > cashBefore)
+
+        // Switch back to driver & order tea at Highway Hotel
+        engine.openInteriorPanel(false)
+        engine.toggleRoleDriverHelper()
+        engine.openHotelMenu(true)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("hotel_order_${HotelFoodItem.MILK_TEA.id}").performClick()
+        composeTestRule.waitForIdle()
+        engine.openHotelMenu(false)
+
+        // Start dialogue with modern female passenger Tanisha & clean screen recording
+        engine.startDialogueWith(BusNpcCatalog.tanishaStop)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("npc_mic_button").assertIsDisplayed()
+        engine.closeDialogue()
+        composeTestRule.waitForIdle()
+
+        // Recording hides gameplay HUD while showing corner stop chip
+        composeTestRule.onNodeWithTag("bus_record_btn").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(engine.state.value.isRecording)
+        composeTestRule.onNodeWithTag("bus_stop_hidden_rec_btn").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(!engine.state.value.isRecording)
+
+        composeTestRule.onNodeWithTag("bus_exit_to_app_btn").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(exited)
+
+        engine.release()
+        scope.cancel()
     }
 }
